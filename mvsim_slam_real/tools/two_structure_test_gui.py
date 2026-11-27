@@ -583,8 +583,11 @@ class TestWindow:
             self.fields['failure'].config(text=(summary+(f'\n→ {hint}' if hint else '')) if failure else '-')
         if observation:
             summary, hint = core.explain(observation.get('reason'))
-            self.fields['recognition'].config(text=('✔ ' if observation.get('valid') else '✘ ')+summary,
-                                              foreground='#1e8449' if observation.get('valid') else '#b03a2e')
+            recognized = observation.get('valid')
+            narrow = observation.get('narrow')
+            mark = '✔ ' if recognized else '△ ' if narrow else '✘ '
+            color = '#1e8449' if recognized else '#8c5900' if narrow else '#b03a2e'
+            self.fields['recognition'].config(text=mark+summary, foreground=color)
             rejected = observation.get('rejected_pairs') or []
             self.fields['hint'].config(text=(hint or '-')+(('\n버린 쌍: '+'; '.join(rejected)) if rejected else ''))
             if observation.get('length'):

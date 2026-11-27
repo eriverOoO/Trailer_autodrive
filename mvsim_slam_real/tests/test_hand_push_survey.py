@@ -77,6 +77,39 @@ def test_stop_threshold_needs_three_distinct_stable_maps(node):
     assert len(node.targets) == 0
 
 
+def test_narrow_bay_behind_recessed_clusters_is_visible_without_plan(node):
+    node.map = measured_map()
+    data = np.array(node.map.data).reshape(260, 360)
+    data[120:136, 206:226] = 0
+    data[120:136, 186:206] = 100
+    for col, row in [(142, 159), (149, 184), (156, 161), (163, 176), (170, 160)]:
+        data[row:row+4, col:col+4] = 100
+    node.map.data = data.ravel().tolist()
+    node.road = np.zeros(3)
+    node.pubs['observation'] = Mock()
+    for second in (1, 2, 3):
+        node.map.header.stamp.sec = second
+        node.observe()
+
+    observation = json.loads(node.pubs['observation'].publish.call_args.args[0].data)
+    assert observation['narrow'] and observation['lidar_pair_seen'] and not observation['valid']
+    assert observation['length'] == pytest.approx(2.3, abs=.03)
+    assert observation['bay_polygon']
+    assert not node.targets and node.stop_distance(np.array([10., 0., 0.])) is None
+    node.fresh_pose = lambda: (np.zeros(3), np.zeros(4))
+    node.stationary = lambda: True
+    result = node.request_plan(Trigger.Request(), Trigger.Response())
+    assert not result.success and '2.60 m' in result.message
+    assert node.future is None
+
+    # The expanded display search must not admit a plan from the same recessed scene.
+    data[120:136, 186:206] = 0
+    data[120:136, 206:226] = 100
+    node.map.data = data.ravel().tolist()
+    node.observe()
+    assert node.observation.target is None
+
+
 def test_survey_requires_fresh_slam_matches_and_distinct_pose_samples(node):
     node.map = measured_map(); node.scan = LaserScan(); node.scan.header.frame_id = 'laser_frame'
     ns = node.get_clock().now().nanoseconds

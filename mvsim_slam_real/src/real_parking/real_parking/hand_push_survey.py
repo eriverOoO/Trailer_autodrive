@@ -53,7 +53,9 @@ class HandPushSurvey(Node):
                   for key, value in vars(PairConfig()).items()}
         if self.get_parameter('slot_width').value:
             config['slot_width'] = self.get_parameter('slot_width').value
-        config['min_gap_length'] = max(config['min_gap_length'], float(self.footprints.size[0])+.36)
+        rig_length = float(self.footprints.size[0])
+        self.minimum_plan_length = max(config['min_gap_length'], rig_length+.36)
+        config['min_gap_length'] = rig_length
         self.config = PairConfig(**config)
         g = self.vehicle.values
         # Whole-rig diagonal is a deliberately generous distance from the LiDAR.
@@ -157,7 +159,8 @@ class HandPushSurvey(Node):
     def observe(self):
         m = self.map
         self.observation = observe_two_structure_gap(grid_from_message(m), self.road, self.config,
-            require_camera=False, minimum_goal_width=float(self.footprints.size[1])+.36)
+            require_camera=False, minimum_goal_width=float(self.footprints.size[1])+.36,
+            minimum_plan_length=self.minimum_plan_length)
         target = self.observation.target
         key = stamp_ns(m.header.stamp)
         if target is None:
@@ -174,7 +177,7 @@ class HandPushSurvey(Node):
         target = obs.lidar_target
         self.emit('observation', dict(stamp_ns=self.get_clock().now().nanoseconds,
             map_stamp_ns=key, frame_id=m.header.frame_id, mode='manual', survey_only=True,
-            valid=obs.target is not None, lidar_pair_seen=target is not None,
+            valid=obs.target is not None, lidar_pair_seen=target is not None, narrow=obs.narrow,
             camera_confirmed=False, require_camera=False, lidar_only_motion=False,
             camera_stream_ready=False, reason=obs.reason, free_fraction=obs.free_fraction,
             center=target.center.tolist() if target else None, heading=target.heading if target else None,
@@ -216,6 +219,8 @@ class HandPushSurvey(Node):
             if self.road is None:
                 raise ValueError('탐색 기준 위치 대기')
             self.observe()
+            if self.observation.narrow:
+                raise ValueError(f'좁은 주차공간 후보 · 참고 경로에는 길이 {self.minimum_plan_length:.2f} m 이상 필요')
             if self.observation.target is None or len(self.targets) < 3:
                 raise ValueError('새 지도 3장에서 안정적으로 확인한 공간이 필요합니다')
             if self.future is not None:
@@ -300,6 +305,7 @@ class HandPushSurvey(Node):
         state = ('stop' if self.stop_reason else 'waiting' if not ready else
                  'approaching' if remaining is not None else 'confirming' if self.targets else 'searching')
         text = self.stop_reason or reason or ('공간 확인 · 보수적 통과 위치까지 천천히 미세요' if remaining is not None else
+               '좁은 주차공간 후보 발견 · 탐색 계속' if self.observation.narrow else
                f'라이다 공간 탐색 중 · 확인 {len(self.targets)}/3장 · 카메라는 참고 영상')
         self.emit('guidance', dict(stamp_ns=self.get_clock().now().nanoseconds, state=state,
             reason=text, stop_requested=bool(self.stop_reason), stationary=ready and self.stationary(),
