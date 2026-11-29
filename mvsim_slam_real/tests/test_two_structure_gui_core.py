@@ -248,13 +248,13 @@ def test_uncalibrated_hand_push_uses_existing_sensors_without_actuation():
         args(mode='survey_manual', enable_actuation=True)
 
 
-def test_fused_hand_push_requires_calibration_and_reuses_live_slam():
+def test_camera_aid_is_optional_and_reuses_live_slam():
     values = args(mode='survey_camera', calibration_file='/measured.json', camera_path='',
                   tractor_imu_port='', trailer_imu_port='')
-    assert values['survey_only'] == values['require_camera'] == 'true'
+    assert values['survey_only'] == values['survey_camera_aid'] == 'true'
+    assert values['require_camera'] == 'false'
     assert values['detector_backend'] == 'ride_on_onnx'
     assert values['calibration_file'] == '/measured.json'
     assert values['start_stack'] == values['start_g6_driver'] == values['enable_actuation'] == 'false'
     assert core.primary_action('survey_camera')[0] == 'start_parking'
-    with pytest.raises(ValueError, match='보정'):
-        args(mode='survey_camera', calibration_file='')
+    assert args(mode='survey_camera', calibration_file='')['calibration_file'] == ''

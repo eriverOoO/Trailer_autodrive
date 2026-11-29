@@ -11,8 +11,9 @@ import shlex
 import numpy as np
 
 MODES = {
-    'survey_camera': ('카메라+LiDAR 결합 · IMU 없이 손밀기 → 참고 경로',
-                      {'survey_only': 'true', 'manual_survey': 'true', 'require_camera': 'true'}),
+    'survey_camera': ('LiDAR + 카메라 보조 · IMU 없이 손밀기 → 참고 경로',
+                      {'survey_only': 'true', 'manual_survey': 'true', 'require_camera': 'false',
+                       'survey_camera_aid': 'true'}),
     'survey_manual': ('LiDAR · IMU 없이 손밀기 → 참고 경로',
                       {'survey_only': 'true', 'manual_survey': 'true', 'require_camera': 'false'}),
     # key: (label, launch arguments)
@@ -49,7 +50,7 @@ def placement_guide(mode, height=None):
     """Short placement rules shown in the window (Korean)."""
     manual = MODES.get(mode, ('', {}))[1].get('manual_survey') == 'true'
     if MODES.get(mode, ('', {}))[1].get('survey_only') == 'true':
-        sensors = ('카메라–LiDAR 보정으로 두 정지차를 확인합니다.\n' if mode == 'survey_camera'
+        sensors = ('LiDAR로 공간을 찾고, 보정된 카메라로 비슷한 후보를 구분합니다.\n' if mode == 'survey_camera'
                    else '공간 후보는 LiDAR로 탐지합니다.\n')
         return ('[IMU 없이 손밀기]\n현재 실행 중인 LiDAR·SLAM을 사용합니다.\n'+sensors+
                 '출발 위치에서 약 1초간 멈추면 탐색 기준을 잡습니다.\n'
@@ -147,7 +148,8 @@ def launch_arguments(settings):
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}')
     survey = MODES[mode][1].get('survey_only') == 'true'
-    camera = MODES[mode][1].get('require_camera') == 'true'
+    camera_required = MODES[mode][1].get('require_camera') == 'true'
+    camera = camera_required or mode == 'survey_camera'
     args = {'development_mode': 'false', 'start_g6_driver': 'true', **MODES[mode][1]}
     manual = args.get('manual_survey') == 'true'
     if survey:
@@ -166,7 +168,7 @@ def launch_arguments(settings):
                 ('calibration_file', '실측 카메라–LiDAR 보정 파일이 없습니다. [연결 설정]의 [카메라 보정]을 지정하세요. '
                  '현재 영상·점군 보기는 가능하지만 결합 판정과 주차 탐색은 준비되지 않았습니다.')):
             value = str(settings.get(name, '')).strip()
-            if not value and not (survey and name == 'camera_path'):
+            if not value and camera_required and not (survey and name == 'camera_path'):
                 raise ValueError(explanation)
             args[name] = value
         args['detector_backend'] = 'ride_on_onnx'
@@ -221,6 +223,10 @@ EXPLANATIONS = [
     (r'pair confirmed; depth unobserved', '두 구조물 간격 확인 · 안쪽 깊이 일부 미관측',
      '계획기가 관측된 공간에서 진입 경로를 확인합니다.'),
     (r'two structures and observed free interior confirmed', '두 구조물과 공간 내부 확인 완료 (카메라 확인 포함)', ''),
+    (r'LiDAR roadside pair and observed free interior confirmed',
+     'LiDAR 공간 확인 완료 · 양 끝 구조물과 내부 확인', ''),
+    (r'gap found; occupied cells comprise ([\d.]+)% of bay interior',
+     '공간 내부 점유 비율 {0}%가 허용치 2%를 넘었습니다', ''),
     (r'LiDAR-only test: camera confirmation bypassed', 'LiDAR만으로 공간 확인 완료 (카메라 확인 생략)', ''),
     (r'waiting for two observed left-side structures \(found (\d+)\)',
      '왼쪽 구조물 후보가 2개 미만입니다 (찾은 개수: {0})',

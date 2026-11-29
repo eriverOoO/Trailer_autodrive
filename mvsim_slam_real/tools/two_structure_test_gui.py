@@ -614,9 +614,12 @@ class TestWindow:
             self.fields['estimator'].config(text=('LiDAR SLAM 위치 수신 중 · 트레일러 관절각 미측정'
                 if status.get('localization_ready') else 'LiDAR SLAM 준비 대기 · 출발 전 정지 필요'))
             self.fields['hint'].config(text='경로는 트레일러 직선 가정 · 모터 구동 꺼짐')
-            if status.get('require_camera'):
+            if status.get('use_camera'):
                 if not observation:
                     self.fields['camera'].config(text='카메라–LiDAR 대응 대기')
+                elif not status.get('require_camera'):
+                    self.fields['camera'].config(text=('카메라 보조 · 두 구조물 확인'
+                        if observation.get('camera_confirmed') else 'LiDAR 우선 · 카메라 확인 대기'))
             else:
                 self.fields['camera'].config(text='영상·BBox 참고용 · 공간 탐지는 LiDAR 사용')
 

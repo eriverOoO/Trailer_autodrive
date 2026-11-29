@@ -30,17 +30,20 @@ def nodes(context):
         raise RuntimeError('survey_only cannot enable actuation')
     if base.enabled(context, 'enable_vision'):
         raise RuntimeError('Use this test camera_path/image_topic, not the legacy enable_vision launch')
-    vision_enabled = base.enabled(context, 'enable_camera_diagnostic') and (not survey or require_camera)
+    camera_aid = survey and base.enabled(context, 'survey_camera_aid')
+    diagnostic = base.enabled(context, 'enable_camera_diagnostic')
+    has_calibration = Path(value('calibration_file')).expanduser().is_file()
+    vision_enabled = diagnostic and (not survey or require_camera or (camera_aid and has_calibration))
     if not survey and not vision_enabled and require_camera:
         raise RuntimeError('require_camera needs enable_camera_diagnostic')
-    if survey and vision_enabled and not Path(value('calibration_file')).expanduser().is_file():
+    if survey and diagnostic and require_camera and not has_calibration:
         raise RuntimeError('Camera–LiDAR hand-push requires a measured calibration_file')
     if vision_enabled and value('camera_path') and base.enabled(context, 'development_mode'):
         raise RuntimeError('Opening a camera device requires development_mode:=false; '
                            'recorded image_topic works in development mode')
     backend = value('detector_backend')
     if backend == 'auto':
-        backend = 'ride_on_onnx' if value('camera_path') or require_camera else 'heuristic'
+        backend = 'ride_on_onnx' if value('camera_path') or require_camera or camera_aid else 'heuristic'
     if backend not in ('heuristic', 'ride_on_onnx'):
         raise RuntimeError('detector_backend must be auto, heuristic or ride_on_onnx')
     camera_parameters = {
@@ -50,11 +53,12 @@ def nodes(context):
     }
     if survey:
         actions = [Node(package='real_parking', executable='hand_push_survey',
-                        parameters=[{**camera_parameters, 'geometry_file': value('geometry_file'),
+                        parameters=[{**camera_parameters, 'use_camera': camera_aid,
+                                     'geometry_file': value('geometry_file'),
                                      'test_params_file': value('test_params_file'),
                                      'slot_width': float(value('slot_width') or 0.)}], output='screen')]
         if vision_enabled:
-            actions.append(camera_diagnostic(value, backend))
+            actions.append(camera_diagnostic(value, backend, optional=not require_camera))
         return actions
     parameters = [value('test_params_file'), {
         'manual_survey': ParameterValue(LaunchConfiguration('manual_survey'), value_type=bool),
@@ -98,12 +102,13 @@ def nodes(context):
     return actions
 
 
-def camera_diagnostic(value, backend):
+def camera_diagnostic(value, backend, optional=False):
     share = Path(get_package_share_directory('mvsim_slam_real_bringup'))
     arguments = {name: value(name) for name in
                  ('camera_path', 'image_topic', 'calibration_file', 'detector_params',
                   'detector_model', 'detector_confidence', 'vision_python', 'image_reliability')}
     arguments['detector_backend'] = backend
+    arguments['optional_camera'] = 'true' if optional else 'false'
     return GroupAction([IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(share/'launch/parking_vision_diagnostic.launch.py')),
         launch_arguments=arguments.items())])
@@ -117,6 +122,7 @@ def generate_launch_description():
     arguments += [DeclareLaunchArgument(name, default_value=default) for name, default in {
         'test_params_file': str(share/'config/two_structure_test.yaml'),
         'survey_only': 'false',  # Existing live /map, /scan, camera; no IMU or control stack.
+        'survey_camera_aid': 'false',
         'slot_width': '',  # Empty retains the YAML depth; optional launch override in metres.
         'execute_parking': '',  # Empty retains the controller YAML setting.
         'search_steer_limit_deg': '',  # Zero requests straight steering during the search.

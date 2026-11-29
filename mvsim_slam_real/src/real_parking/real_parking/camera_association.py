@@ -38,8 +38,9 @@ class CameraAssociationEvidence:
         self.last_association_key = None
 
     def camera_ready(self):
-        if not self.get_parameter('require_camera').value:
-            return True
+        return not self.get_parameter('require_camera').value or self.camera_stream_ready()
+
+    def camera_stream_ready(self):
         timeout = self.get_parameter('camera_stream_timeout_s').value
         now_ns = self.get_clock().now().nanoseconds
         return (self.camera_valid and time.monotonic()-self.camera_wall <= timeout

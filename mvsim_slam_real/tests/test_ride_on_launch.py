@@ -46,6 +46,15 @@ def test_missing_learned_model_does_not_start_a_heuristic_node(tmp_path):
             detector_model=str(tmp_path/'missing.onnx'),vision_python='/usr/bin/python3'))
 
 
+def test_missing_optional_vision_model_leaves_lidar_running(tmp_path):
+    mod=module('parking_vision_diagnostic')
+    actions=mod.nodes(context(camera_path='', image_topic='/image', scan_topic='/scan',
+        detector_params='', calibration_file='', detector_backend='ride_on_onnx',
+        detector_model=str(tmp_path/'missing.onnx'), vision_python='/usr/bin/python3',
+        optional_camera='true'))
+    assert len(actions)==1 and isinstance(actions[0],mod.LogInfo)
+
+
 @pytest.mark.parametrize('require,camera_path,backend,labels,execute,steering,vision', [
     ('true','','ride_on_onnx',['ride_on_car'],'false','0.0','true'),
     ('true','','ride_on_onnx',['ride_on_car'],'true','0.0','true'),
@@ -102,4 +111,17 @@ def test_fused_survey_launch_starts_only_camera_diagnostic_and_observation(monke
         mod.nodes(ctx)
     ctx.launch_configurations['require_camera']='auto'
     survey,=mod.nodes(ctx)
+    assert survey['parameters'][0]['require_camera'] is False
+
+
+def test_survey_camera_aid_can_launch_without_a_camera_file(monkeypatch):
+    mod=module('two_structure_parking_test')
+    base=SimpleNamespace(enabled=lambda ctx,name:ctx.launch_configurations.get(name,'false')=='true')
+    monkeypatch.setattr(mod,'base_launch',lambda:base)
+    monkeypatch.setattr(mod,'Node',lambda **kwargs:kwargs)
+    ctx=context(survey_only='true',require_camera='false',survey_camera_aid='true',enable_camera_diagnostic='true',
+                camera_path='',calibration_file='',detector_backend='auto',detector_confidence='.65',
+                geometry_file='/geometry.yaml',test_params_file='/test.yaml',slot_width='')
+    survey,=mod.nodes(ctx)
+    assert survey['parameters'][0]['use_camera'] is True
     assert survey['parameters'][0]['require_camera'] is False

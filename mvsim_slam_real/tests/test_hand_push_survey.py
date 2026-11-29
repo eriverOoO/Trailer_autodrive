@@ -25,8 +25,9 @@ from tractor_parking_perception import Target
 def node(request):
     filename = Path(__file__).resolve().parents[1]/'src/mvsim_slam_real_bringup/config/vehicle_geometry.yaml'
     arguments = ['--ros-args', '-p', f'geometry_file:={filename}']
-    if getattr(request, 'param', False):
-        arguments += ['-p', 'require_camera:=true']
+    camera_parameter = getattr(request, 'param', None)
+    if camera_parameter:
+        arguments += ['-p', camera_parameter+':=true']
     rclpy.init(args=arguments)
     instance = HandPushSurvey()
     try:
@@ -106,15 +107,15 @@ def test_narrow_bay_behind_recessed_clusters_is_visible_without_plan(node):
     assert not result.success and '2.60 m' in result.message
     assert node.future is None
 
-    # The expanded display search must not admit a plan from the same recessed scene.
+    # The same roadside geometry can supply a planning candidate once it is wide enough.
     data[120:136, 186:206] = 0
     data[120:136, 206:226] = 100
     node.map.data = data.ravel().tolist()
     node.observe()
-    assert node.observation.target is None
+    assert node.observation.target is not None
 
 
-@pytest.mark.parametrize('node', [True], indirect=True)
+@pytest.mark.parametrize('node', ['require_camera'], indirect=True)
 def test_calibrated_camera_confirms_both_wide_pair_ends_even_with_recessed_clusters(node):
     node.map = measured_map()
     data = np.array(node.map.data).reshape(260, 360)
@@ -156,6 +157,44 @@ def test_calibrated_camera_confirms_both_wide_pair_ends_even_with_recessed_clust
     assert node.stop_distance(np.array([0., 0., 0.])) is None
     node.observe()
     assert node.observation.target is None and not node.targets
+
+
+@pytest.mark.parametrize('node', ['use_camera'], indirect=True)
+def test_optional_camera_and_small_noise_do_not_stop_lidar_confirmation(node):
+    node.map = measured_map()
+    node.road = np.zeros(3)
+    data = np.array(node.map.data).reshape(260, 360)
+    data[130:132, 165:167] = 100
+    node.map.data = data.ravel().tolist()
+    for second in (1, 2, 3):
+        node.map.header.stamp.sec = second
+        node.observe()
+    assert node.use_camera and not node.camera_stream_ready()
+    assert node.observation.target is not None and not node.observation.camera_confirmed
+    assert len(node.targets) == 3
+    node.fresh_pose = lambda: (np.zeros(3), np.zeros(4))
+    node.stationary = lambda: True
+    node.pool.submit = Mock(return_value=Mock())
+    result = node.request_plan(Trigger.Request(), Trigger.Response())
+    assert result.success
+    planning_grid = node.pool.submit.call_args.args[1]
+    assert planning_grid.occupied[130:132, 165:167].all()
+    np.testing.assert_array_equal(node.map.data, data.ravel())
+
+
+@pytest.mark.parametrize('scattered', [False, True])
+def test_survey_rejects_large_group_or_dense_specks(node, scattered):
+    node.map = measured_map()
+    node.road = np.zeros(3)
+    data = np.array(node.map.data).reshape(260, 360)
+    if scattered:
+        data[124:138:3, 145:200:3] = 100
+    else:
+        data[130, 165:170] = 100
+    node.map.data = data.ravel().tolist()
+    node.observe()
+    assert node.observation.lidar_target is not None and node.observation.target is None
+    assert ('maximum 2%' if scattered else 'occupied_group_cells=5/4') in node.observation.reason
 
 
 def test_survey_requires_fresh_slam_matches_and_distinct_pose_samples(node):

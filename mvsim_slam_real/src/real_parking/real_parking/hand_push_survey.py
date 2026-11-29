@@ -47,6 +47,8 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
             self.declare_parameter(key, value)
         self.require_camera = self.declare_parameter(
             'require_camera', False, ParameterDescriptor(read_only=True)).value
+        self.use_camera = self.declare_parameter(
+            'use_camera', False, ParameterDescriptor(read_only=True)).value or self.require_camera
         self.vehicle = VehicleGeometry(self.get_parameter('geometry_file').value)
         self.geometry = self.vehicle.model()
         self.footprints = Footprints(*self.vehicle.polygons(), self.geometry)
@@ -71,7 +73,7 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, self)
         self.init_camera_evidence(self.tf)
-        if self.require_camera:
+        if self.use_camera:
             self.create_subscription(String, '/parking_vision/associations', self.on_associations,
                                      qos_profile_sensor_data)
         q = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -168,7 +170,7 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
 
     def observe(self):
         m = self.map
-        camera_ready = self.require_camera and self.camera_ready()
+        camera_ready = self.use_camera and self.camera_stream_ready()
         evidence = []
         if camera_ready:
             try:
@@ -200,7 +202,8 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
         self.emit('observation', dict(stamp_ns=self.get_clock().now().nanoseconds,
             map_stamp_ns=key, frame_id=m.header.frame_id, mode='manual', survey_only=True,
             valid=obs.target is not None, lidar_pair_seen=target is not None, narrow=obs.narrow,
-            camera_confirmed=obs.camera_confirmed, require_camera=self.require_camera, lidar_only_motion=False,
+            camera_confirmed=obs.camera_confirmed, require_camera=self.require_camera,
+            use_camera=self.use_camera, lidar_only_motion=False,
             camera_stream_ready=camera_ready, reason=obs.reason, free_fraction=obs.free_fraction,
             center=target.center.tolist() if target else None, heading=target.heading if target else None,
             length=target.length if target else None, width=target.width if target else self.config.slot_width,
@@ -333,14 +336,14 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
                '보정된 카메라–LiDAR 대응 대기' if not self.camera_ready() else
                '좁은 주차공간 후보 발견 · 탐색 계속' if self.observation.narrow else
                f'공간 탐색 중 · 확인 {len(self.targets)}/3장 · ' +
-               ('카메라·LiDAR 결합' if self.require_camera else 'LiDAR 탐지'))
+               ('LiDAR · 카메라 보조' if self.use_camera else 'LiDAR 탐지'))
         self.emit('guidance', dict(stamp_ns=self.get_clock().now().nanoseconds, state=state,
             reason=text, stop_requested=bool(self.stop_reason), stationary=ready and self.stationary(),
             distance_remaining_m=max(0., remaining) if remaining is not None else None, survey_only=True))
         self.emit('status', dict(state=self.stage if self.plan_attempted else '손밀기 탐색' if ready else '준비 대기',
             failure=self.failure or reason, survey_only=True, localization_ready=ready,
-            articulation_measured=False, require_camera=self.require_camera,
-            camera_association=self.observation.camera_confirmed and self.camera_ready()))
+            articulation_measured=False, require_camera=self.require_camera, use_camera=self.use_camera,
+            camera_association=self.observation.camera_confirmed and self.camera_stream_ready()))
 
     def close(self):
         self.pool.shutdown(wait=False, cancel_futures=True)
