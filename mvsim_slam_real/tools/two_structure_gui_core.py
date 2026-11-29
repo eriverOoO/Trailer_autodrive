@@ -11,7 +11,9 @@ import shlex
 import numpy as np
 
 MODES = {
-    'survey_manual': ('영상+LiDAR · 보정/IMU 없이 손밀기 → 참고 경로',
+    'survey_camera': ('카메라+LiDAR 결합 · IMU 없이 손밀기 → 참고 경로',
+                      {'survey_only': 'true', 'manual_survey': 'true', 'require_camera': 'true'}),
+    'survey_manual': ('LiDAR · IMU 없이 손밀기 → 참고 경로',
                       {'survey_only': 'true', 'manual_survey': 'true', 'require_camera': 'false'}),
     # key: (label, launch arguments)
     'lidar_manual': ('1. LiDAR · 손으로 밀기 → 계획',
@@ -46,9 +48,10 @@ def lidar_height(geometry_file):
 def placement_guide(mode, height=None):
     """Short placement rules shown in the window (Korean)."""
     manual = MODES.get(mode, ('', {}))[1].get('manual_survey') == 'true'
-    if mode == 'survey_manual':
-        return ('[보정/IMU 없이 손밀기]\n현재 실행 중인 카메라·LiDAR·SLAM을 사용합니다.\n'
-                '카메라는 영상·BBox 참고용, 공간 후보는 LiDAR로 탐지합니다.\n'
+    if MODES.get(mode, ('', {}))[1].get('survey_only') == 'true':
+        sensors = ('카메라–LiDAR 보정으로 두 정지차를 확인합니다.\n' if mode == 'survey_camera'
+                   else '공간 후보는 LiDAR로 탐지합니다.\n')
+        return ('[IMU 없이 손밀기]\n현재 실행 중인 LiDAR·SLAM을 사용합니다.\n'+sensors+
                 '출발 위치에서 약 1초간 멈추면 탐색 기준을 잡습니다.\n'
                 '빨간 밀기 중지 + 반복음이 나오면 멈추세요. 실제 제동은 하지 않습니다.\n'
                 '관절각 미측정: 정지 안내에는 전체 차체 크기의 보수적인 통과 여유를 사용합니다.\n'
@@ -131,7 +134,7 @@ def primary_action(mode):
     """Only offer the start service appropriate for the selected survey mode."""
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}')
-    if mode == 'survey_manual':
+    if MODES[mode][1].get('survey_only') == 'true':
         return 'start_parking', '정지 후 참고 경로 계획'
     if MODES[mode][1].get('manual_survey') == 'true':
         return 'start_parking', '경로 계획 시작'
@@ -143,30 +146,27 @@ def launch_arguments(settings):
     mode = settings.get('mode', 'lidar_manual')
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}')
-    if mode == 'survey_manual':
-        if settings.get('enable_actuation'):
-            raise ValueError('보정/IMU 없는 손밀기 모드는 모터를 구동할 수 없습니다.')
-        slot = str(settings.get('slot_width', '')).strip()
-        if slot and (not math.isfinite(float(slot)) or not .5 <= float(slot) <= 3.):
-            raise ValueError('slot_width must be 0.5..3.0 m')
-        return ['survey_only:=true', 'manual_survey:=true', 'require_camera:=false',
-                'start_stack:=false', 'start_g6_driver:=false', 'enable_actuation:=false',
-                'enable_rviz:=false']+([f'slot_width:={float(slot):.3f}'] if slot else [])
+    survey = MODES[mode][1].get('survey_only') == 'true'
     camera = MODES[mode][1].get('require_camera') == 'true'
     args = {'development_mode': 'false', 'start_g6_driver': 'true', **MODES[mode][1]}
     manual = args.get('manual_survey') == 'true'
-    for name in ('lidar_port', 'tractor_imu_port', 'trailer_imu_port'):
-        value = str(settings.get(name, '')).strip()
-        if not value:
-            raise ValueError(f'{name} is required')
-        args[name] = value
+    if survey:
+        if settings.get('enable_actuation'):
+            raise ValueError('센서만 사용하는 손밀기 모드는 모터를 구동할 수 없습니다.')
+        args.update(start_stack='false', start_g6_driver='false')
+    else:
+        for name in ('lidar_port', 'tractor_imu_port', 'trailer_imu_port'):
+            value = str(settings.get(name, '')).strip()
+            if not value:
+                raise ValueError(f'{name} is required')
+            args[name] = value
     if camera:
         for name, explanation in (
                 ('camera_path', '카메라 장치 경로가 비어 있습니다. [연결 설정]의 [카메라]에 C920 장치 경로를 입력하세요.'),
                 ('calibration_file', '실측 카메라–LiDAR 보정 파일이 없습니다. [연결 설정]의 [카메라 보정]을 지정하세요. '
                  '현재 영상·점군 보기는 가능하지만 결합 판정과 주차 탐색은 준비되지 않았습니다.')):
             value = str(settings.get(name, '')).strip()
-            if not value:
+            if not value and not (survey and name == 'camera_path'):
                 raise ValueError(explanation)
             args[name] = value
         args['detector_backend'] = 'ride_on_onnx'
@@ -183,7 +183,9 @@ def launch_arguments(settings):
         if model:
             args['detector_model'] = model
     else:
-        args.update(allow_lidar_only_motion='true', enable_camera_diagnostic='false')
+        args['enable_camera_diagnostic'] = 'false'
+        if not survey:
+            args['allow_lidar_only_motion'] = 'true'
     slot = str(settings.get('slot_width', '')).strip()
     if slot:
         value = float(slot)
@@ -199,7 +201,7 @@ def launch_arguments(settings):
         if not port:
             raise ValueError('arduino_port is required when motors are enabled')
         args['arduino_port'] = port
-    args['enable_rviz'] = 'true' if settings.get('enable_rviz') else 'false'
+    args['enable_rviz'] = 'true' if not survey and settings.get('enable_rviz') else 'false'
     return [f'{k}:={v}' for k, v in args.items()]
 
 

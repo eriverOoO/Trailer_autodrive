@@ -10,13 +10,13 @@ import numpy as np
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
-from scipy.spatial.transform import Rotation
 from std_msgs.msg import Header, String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 from geometry_msgs.msg import Point
 
+from .camera_association import CameraAssociationEvidence
 from .bootstrap import load
 from .two_structure_gap import PairConfig, PairObservation, observe_two_structure_gap
 load()
@@ -24,21 +24,6 @@ from tractor_parallel_parking_auto import AutoParking
 from tractor_parking_clearance import PLANNER_HARD_CLEARANCE_M
 from tractor_parking_perception import planning_grid
 from tractor_trailer_model import wrap
-
-
-def transform_points(points, transform):
-    """Apply a real 3D sensor TF before discarding height in the 2D map."""
-    points = np.asarray(points, dtype=float)
-    if points.shape[1] == 2:
-        points = np.c_[points, np.zeros(len(points))]
-    q, t = transform.rotation, transform.translation
-    quaternion = np.array([q.x, q.y, q.z, q.w])
-    if not np.isfinite(quaternion).all() or abs(float(quaternion@quaternion)-1) > .01:
-        raise ValueError('Invalid association transform quaternion')
-    transformed = Rotation.from_quat(quaternion).apply(points) + [t.x, t.y, t.z]
-    if not np.isfinite(transformed).all():
-        raise ValueError('Nonfinite association transform')
-    return transformed
 
 
 def block_behind_bay(data, resolution, origin, target, margin=0.0):
@@ -89,7 +74,7 @@ def sample_points(points, limit=300):
     return np.round(points[::step], 3).tolist()
 
 
-class TwoStructureParkingTest(AutoParking):
+class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
     """Detect a two-structure bay and choose a staging pose on the measured road."""
 
     parking_goal_offsets = ((.4, 0.), *AutoParking.parking_goal_offsets)
@@ -131,20 +116,13 @@ class TwoStructureParkingTest(AutoParking):
                 raise ValueError(name+' must be finite and positive')
         self.operation = 'manual' if self.get_parameter('manual_survey').value else 'idle'
         self.parking_started = False
-        self.camera_wall = 0.0
-        self.camera_valid = False
-        self.camera_stamp_ns = 0
-        self.camera_scan_stamp_ns = 0
-        self.camera_reason = 'waiting for calibrated camera / LiDAR associations'
-        self.camera_evidence = []
-        self.last_association_key = None
         self.stationary_samples = deque()
         self.manual_survey_ready = False
         self.manual_stop_reason = None
 
 
         self.hand_push_remaining_m = None
-        self.association_buffer = Buffer()
+        self.init_camera_evidence(Buffer())
         self.association_listener = TransformListener(self.association_buffer, self)
         self.test_observation = self.create_publisher(String, '/parking_test/observation', 10)
         self.manual_guidance_pub = self.create_publisher(String, '/parking_test/manual_guidance', 1)
@@ -263,90 +241,6 @@ class TwoStructureParkingTest(AutoParking):
         if not self.test_motion_enabled:
             velocity = steering = 0.0
         super().send(velocity, steering)
-
-    def camera_ready(self):
-        if not self.get_parameter('require_camera').value:
-            return True
-        timeout = self.get_parameter('camera_stream_timeout_s').value
-        now_ns = self.get_clock().now().nanoseconds
-        return (self.camera_valid and time.monotonic()-self.camera_wall <= timeout
-                and -.03 <= (now_ns-self.camera_stamp_ns)/1e9 <= timeout
-                and -.03 <= (now_ns-self.camera_scan_stamp_ns)/1e9 <= timeout)
-
-    def on_associations(self, message):
-        try:
-            data = json.loads(message.data)
-            self.camera_reason = data.get('reason', 'invalid camera correspondence')
-            if data.get('calibrated') is not True or data.get('valid') is not True:
-                self.camera_valid = False
-                return
-            image_stamp, scan_stamp = data['image_stamp_ns'], data['scan_stamp_ns']
-            now_ns = self.get_clock().now().nanoseconds
-            timeout = self.get_parameter('camera_stream_timeout_s').value
-            if not all(type(stamp) is int and stamp > 0
-                       and -.03 <= (now_ns-stamp)/1e9 <= timeout for stamp in (image_stamp, scan_stamp)):
-                raise ValueError('stale/future image or scan association')
-            if abs(image_stamp-scan_stamp) > 100_000_000:
-                raise ValueError('image and scan timestamps differ by more than 100 ms')
-            if not isinstance(data['scan_frame'], str) or not data['scan_frame']:
-                raise ValueError('association scan frame missing')
-            key = (image_stamp, scan_stamp)
-            if key == self.last_association_key:
-                return
-            # Store in odom so old landmarks follow the latest map->odom correction.
-            groups = data['objects']
-            if not isinstance(groups, list) or len(groups) > 64:
-                raise ValueError('invalid association object list')
-            labels = self.get_parameter('camera_object_labels').value
-            minimum = self.get_parameter('camera_min_confidence').value
-            selected = []
-            for group in groups:
-                if not isinstance(group, dict):
-                    raise ValueError('invalid association object')
-                if group.get('label') not in labels:
-                    continue
-                if minimum > 0:
-                    confidence = group.get('confidence')
-                    if (type(confidence) not in (float, int) or not np.isfinite(confidence)
-                            or not minimum <= confidence <= 1):
-                        continue
-                selected.append(group)
-            groups = selected
-            if groups:
-                tf = self.association_buffer.lookup_transform(
-                    'odom', data['scan_frame'], Time(nanoseconds=scan_stamp)).transform
-            received = time.monotonic()
-            lifetime = self.get_parameter('camera_evidence_lifetime_s').value
-            evidence = [entry for entry in self.camera_evidence if received-entry[0] <= lifetime]
-            for group in groups:
-                points = np.asarray(group['scan_xy'], dtype=float)
-                if (points.ndim != 2 or points.shape[1] != 2 or not 3 <= len(points) <= 10000
-                        or not np.isfinite(points).all()):
-                    raise ValueError('invalid measured scan XY group')
-                points = transform_points(points, tf)
-                # Coalesce repeat frames instead of evicting the first structure
-                # merely because the second one produces many image frames.
-                center = np.mean(points, axis=0)
-                evidence = [entry for entry in evidence
-                            if np.linalg.norm(np.mean(entry[1], axis=0)-center) > .15]
-                evidence.append((received, points))
-            self.camera_evidence = evidence[-64:]
-            self.last_association_key = key
-            self.camera_wall = received
-            self.camera_stamp_ns, self.camera_scan_stamp_ns = image_stamp, scan_stamp
-            self.camera_valid = True
-        except (KeyError, TypeError, ValueError, TransformException) as exc:
-            self.camera_valid = False
-            self.camera_reason = str(exc)
-
-    def evidence_in_map(self, frame):
-        now = time.monotonic()
-        lifetime = self.get_parameter('camera_evidence_lifetime_s').value
-        self.camera_evidence = [entry for entry in self.camera_evidence if now-entry[0] <= lifetime]
-        if not self.camera_evidence:
-            return []
-        tf = self.association_buffer.lookup_transform(frame, 'odom', Time()).transform
-        return [transform_points(points, tf)[:, :2] for _, points in self.camera_evidence]
 
     def detect_gap(self, road_pose, length, width):
         from .nodes import grid_from_message

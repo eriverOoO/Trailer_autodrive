@@ -75,3 +75,31 @@ def test_parking_launch_applies_detector_and_execution_settings(
         assert 'execute_parking' not in overrides
     assert overrides.get('search_steer_limit_deg') == (0.0 if steering else None)
     assert bool(actions) == (vision == 'true')
+
+
+def test_fused_survey_launch_starts_only_camera_diagnostic_and_observation(monkeypatch, tmp_path):
+    mod=module('two_structure_parking_test')
+    base=SimpleNamespace(enabled=lambda ctx,name:ctx.launch_configurations.get(name,'false')=='true',
+                         launch_nodes=Mock())
+    monkeypatch.setattr(mod,'base_launch',lambda:base)
+    monkeypatch.setattr(mod,'Node',lambda **kwargs:kwargs)
+    diagnostic=Mock(return_value='camera diagnostic')
+    monkeypatch.setattr(mod,'camera_diagnostic',diagnostic)
+    calibration=tmp_path/'measured.json'
+    calibration.write_text('{}')
+    ctx=context(survey_only='true',require_camera='true',enable_camera_diagnostic='true',
+                camera_path='',calibration_file=str(calibration),detector_backend='auto',
+                detector_confidence='.7',geometry_file='/geometry.yaml',
+                test_params_file='/test.yaml',slot_width='')
+    survey, camera=mod.nodes(ctx)
+    assert survey['executable']=='hand_push_survey' and camera=='camera diagnostic'
+    assert survey['parameters'][0]['require_camera'] is True
+    assert survey['parameters'][0]['camera_min_confidence']==.7
+    assert diagnostic.call_args.args[1]=='ride_on_onnx'
+    base.launch_nodes.assert_not_called()
+    ctx.launch_configurations['calibration_file']=''
+    with pytest.raises(RuntimeError,match='calibration_file'):
+        mod.nodes(ctx)
+    ctx.launch_configurations['require_camera']='auto'
+    survey,=mod.nodes(ctx)
+    assert survey['parameters'][0]['require_camera'] is False

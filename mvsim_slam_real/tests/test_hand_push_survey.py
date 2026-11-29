@@ -12,6 +12,7 @@ import rclpy
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import OccupancyGrid
 from sensor_msgs.msg import LaserScan
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'src/real_parking'))
@@ -21,9 +22,12 @@ from tractor_parking_perception import Target
 
 
 @pytest.fixture
-def node():
+def node(request):
     filename = Path(__file__).resolve().parents[1]/'src/mvsim_slam_real_bringup/config/vehicle_geometry.yaml'
-    rclpy.init(args=['--ros-args', '-p', f'geometry_file:={filename}'])
+    arguments = ['--ros-args', '-p', f'geometry_file:={filename}']
+    if getattr(request, 'param', False):
+        arguments += ['-p', 'require_camera:=true']
+    rclpy.init(args=arguments)
     instance = HandPushSurvey()
     try:
         yield instance
@@ -108,6 +112,50 @@ def test_narrow_bay_behind_recessed_clusters_is_visible_without_plan(node):
     node.map.data = data.ravel().tolist()
     node.observe()
     assert node.observation.target is None
+
+
+@pytest.mark.parametrize('node', [True], indirect=True)
+def test_calibrated_camera_confirms_both_wide_pair_ends_even_with_recessed_clusters(node):
+    node.map = measured_map()
+    data = np.array(node.map.data).reshape(260, 360)
+    for col, row in [(142, 159), (149, 184), (156, 161), (163, 176), (170, 160)]:
+        data[row:row+4, col:col+4] = 100
+    node.map.data = data.ravel().tolist()
+    node.road = np.zeros(3)
+    node.pubs['observation'] = Mock()
+    tf = TransformStamped()
+    tf.transform.rotation.w = 1.
+    node.association_buffer = Mock()
+    node.association_buffer.lookup_transform.return_value = tf
+    stamp = node.get_clock().now().nanoseconds
+
+    def send(index, groups, calibrated=True):
+        node.on_associations(String(data=json.dumps(dict(
+            calibrated=calibrated, valid=calibrated, reason='test', scan_frame='laser_frame',
+            image_stamp_ns=stamp+index, scan_stamp_ns=stamp+index,
+            objects=[dict(label='ride_on_car', confidence=.95, scan_xy=group) for group in groups]))))
+
+    first = [[1.025, 1.025], [1.225, 1.025], [1.425, 1.025]]
+    second = [[5.325, 1.025], [5.525, 1.025], [5.725, 1.025]]
+    send(0, [first, second], calibrated=False)
+    node.observe()
+    assert node.observation.target is None
+    send(1, [first])
+    node.observe()
+    assert node.observation.target is None
+    send(2, [second])
+    for second_on_map in (2, 3, 4):
+        node.map.header.stamp.sec = second_on_map
+        node.observe()
+    observation = json.loads(node.pubs['observation'].publish.call_args.args[0].data)
+    assert observation['valid'] and observation['camera_confirmed'] and observation['camera_stream_ready']
+    assert observation['length'] == pytest.approx(3.3, abs=.04)
+    assert len(node.targets) == 3
+    assert node.stop_distance(np.array([0., 0., 0.])) > 0
+    send(3, [], calibrated=False)
+    assert node.stop_distance(np.array([0., 0., 0.])) is None
+    node.observe()
+    assert node.observation.target is None and not node.targets
 
 
 def test_survey_requires_fresh_slam_matches_and_distinct_pose_samples(node):

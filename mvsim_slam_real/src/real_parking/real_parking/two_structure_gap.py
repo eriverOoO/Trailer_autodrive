@@ -187,7 +187,8 @@ def observe_two_structure_gap(grid, road_pose, config=PairConfig(), *,
 
     Heading is the line between the two road-facing structure anchors, bounded
     by the initial road-heading prior. Unknown space is never filled here.
-    A minimum plan length enables the wider search for display-only narrow bays.
+    With a minimum plan length, the wider search can show narrow bays and admit
+    planning candidates supported by separately matched camera objects.
     """
     road_pose = np.asarray(road_pose, dtype=float)
     if road_pose.shape != (3,) or not np.isfinite(road_pose).all():
@@ -266,7 +267,12 @@ def observe_two_structure_gap(grid, road_pose, config=PairConfig(), *,
                                          f'{config.max_gap_length:.2f} m'))
                 continue
             below_plan_length = minimum_plan_length is not None and length < minimum_plan_length
-            if j >= plan_stop and not below_plan_length:
+            outside_plan_range = j >= plan_stop and not below_plan_length
+            if outside_plan_range and not (require_camera and camera_evidence):
+                continue
+            camera = camera_confirms_pair((first, second), camera_evidence,
+                                         config.camera_match_distance_m)
+            if outside_plan_range and not camera:
                 continue
             entrance = float((one[:, 1].min()+two[:, 1].min())/2-pad)
             # Nearest wall cell behind the entrance inside the gap span is the rear boundary;
@@ -292,8 +298,6 @@ def observe_two_structure_gap(grid, road_pose, config=PairConfig(), *,
                 grid, target, config.interior_margin_m, config.max_unknown_fraction, config.max_speck_cells)
             target.depth_observed = free
             clear_of_obstacles = blob is not None and blob <= config.max_speck_cells
-            camera = camera_confirms_pair((first, second), camera_evidence,
-                                         config.camera_match_distance_m)
             eligible = clear_of_obstacles and (camera or not require_camera)
             narrow = eligible and free and below_plan_length
             if blob is None:

@@ -238,7 +238,7 @@ class TestWindow:
         self.guide.insert('1.0', core.placement_guide(self.vars['mode'].get(), core.lidar_height(geometry)))
         self.guide.configure(state='disabled')
         self.primary_button.configure(text=core.primary_action(self.vars['mode'].get())[1])
-        survey = self.vars['mode'].get() == 'survey_manual'
+        survey = core.MODES[self.vars['mode'].get()][1].get('survey_only') == 'true'
         if survey:
             self.vars['enable_actuation'].set(False)
         self.actuation.configure(state='disabled' if survey or self.ui_running else 'normal')
@@ -250,7 +250,7 @@ class TestWindow:
         if service == 'start_parking':
             self.vars['enable_actuation'].set(False)
             self.actuation.configure(state='disabled')
-            self.mode_hint.configure(text=('보정/IMU 없이 관찰 · 트레일러 직선 가정 참고 계획' if survey else '손으로 밀기 · 모터 출력 없이 경로 계획까지'))
+            self.mode_hint.configure(text=('IMU 없이 손밀기 · 트레일러 직선 가정 참고 계획' if survey else '손으로 밀기 · 모터 출력 없이 경로 계획까지'))
         else:
             self.mode_hint.configure(text='실차를 움직이려면 실차 출력 허용을 켜세요.')
 
@@ -575,7 +575,7 @@ class TestWindow:
                 self.show_hand_push_stage(self.fresh('status'))
             else:
                 if (stage == 'READY' and self.running_settings
-                        and core.MODES[self.running_settings['mode']][1]['execute_parking'] == 'false'):
+                        and core.MODES[self.running_settings['mode']][1].get('execute_parking') == 'false'):
                     stage = '경로 계획 완료 (READY)'
                 self.fields['stage'].config(text=stage, foreground='')
             failure = status.get('failure') or ''
@@ -613,8 +613,12 @@ class TestWindow:
         if status and status.get('survey_only'):
             self.fields['estimator'].config(text=('LiDAR SLAM 위치 수신 중 · 트레일러 관절각 미측정'
                 if status.get('localization_ready') else 'LiDAR SLAM 준비 대기 · 출발 전 정지 필요'))
-            self.fields['hint'].config(text='보정/IMU 없는 손밀기 관찰 · 경로는 트레일러 직선 가정 · 모터 구동 꺼짐')
-            self.fields['camera'].config(text='영상·BBox 참고용 · 카메라와 라이다의 자동 물체 대응 없음')
+            self.fields['hint'].config(text='경로는 트레일러 직선 가정 · 모터 구동 꺼짐')
+            if status.get('require_camera'):
+                if not observation:
+                    self.fields['camera'].config(text='카메라–LiDAR 대응 대기')
+            else:
+                self.fields['camera'].config(text='영상·BBox 참고용 · 공간 탐지는 LiDAR 사용')
 
     def show_hand_push_stage(self, status):
         remaining = (status or {}).get('hand_push_remaining_m')
