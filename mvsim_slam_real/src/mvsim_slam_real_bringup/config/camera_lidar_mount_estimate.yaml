@@ -1,8 +1,10 @@
-# User-reported rough placement, 2026-11-27. NOT a projection/TF calibration.
+# User-described left mount, 2026-11-30. Preview starting values.
 measured: false
-source: user approximate placement
-camera_position_relative_to_lidar_forward_left_up_m:
-  forward: null
-  left: 0.30
-  up: null
-camera_orientation_relative_to_lidar: null
+source: centered LiDAR, camera half a vehicle width to the left and below
+left_mount_estimate:
+  forward_m: 0.0
+  left_m: 0.275  # Half the 0.55 m vehicle width.
+  height_below_lidar_m: null  # Enter the actual vertical separation before projection.
+  yaw_deg: 90.0
+  pitch_deg: 0.0  # Level assumption.
+  roll_deg: 0.0   # Level assumption.

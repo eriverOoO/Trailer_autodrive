@@ -410,7 +410,13 @@ def camera_status(association=None, image_age=None, association_age=None, fps=0.
         result['detection'] = f'차체 후보 {len(cars)}개'+(f' · 최대 신뢰도 {max(scores):.0%}' if scores else '')
     else:
         result['detection'] = '차체 미검출' if association.get('detector_backend')=='ride_on_onnx' else '색상·윤곽 진단 · 전동차 모델 미사용'
-    if association.get('calibrated') is not True:
+    if association.get('projection_source') == 'mount_estimate':
+        if type(association.get('scan_stamp_ns')) is int:
+            count = association.get('preview_match_count', 0)
+            result['association'] = f'좌측 장착 추정 · 대응 {count}개 · 투영 확인용'
+        else:
+            result['association'] = '좌측 장착 추정 · 투영 대기'
+    elif association.get('calibrated') is not True:
         result['association'] = '보정 없음 · 라이다 대응 전'
     elif association.get('valid') is not True:
         result['association'] = '보정 적용 · 라이다 대응 대기: '+str(association.get('reason', '입력 확인 필요'))

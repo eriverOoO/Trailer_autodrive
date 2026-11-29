@@ -41,6 +41,14 @@ def test_valid_correspondence_is_separate_from_no_detection():
     assert state['detection']=='차체 미검출' and '대응하는 점 없음' in state['association']
 
 
+def test_left_mount_preview_shows_estimated_matches():
+    packet=association(projection_source='mount_estimate', preview_match_count=2,
+                       scan_stamp_ns=980_000_000)
+    state=core.camera_status(packet,.03,.03,27.,10**9)
+    assert '좌측 장착 추정' in state['association'] and '대응 2개' in state['association']
+    assert '투영 확인용' in state['association']
+
+
 @pytest.mark.parametrize('encoding', ['bgr8','8UC3'])
 def test_padded_bgr_rows_and_aspect_ratio(encoding):
     message=SimpleNamespace(encoding=encoding,width=2,height=1,step=8,

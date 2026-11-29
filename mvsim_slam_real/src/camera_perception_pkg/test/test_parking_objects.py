@@ -1,5 +1,8 @@
 """Test image heuristics and scan projection without a ROS installation."""
 
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
@@ -14,10 +17,23 @@ from camera_perception_pkg.parking_objects import (
 try:
     from cv_bridge import CvBridge
     import rclpy
+    from rclpy.parameter import Parameter
+    from sensor_msgs.msg import LaserScan
 except ImportError:
     rclpy = None
 else:
     from camera_perception_pkg.parking_object_diagnostic_node import ParkingObjectDiagnostic
+
+
+def left_mount_calibration():
+    return {
+        'image_size': [640, 480],
+        'camera_frame': 'camera_optical',
+        'scan_frame': 'laser',
+        'camera_matrix': [[400, 0, 320], [0, 400, 240], [0, 0, 1]],
+        'distortion_coefficients': [0, 0, 0, 0, 0],
+        'left_mount_estimate': {'height_below_lidar_m': .05},
+    }
 
 
 class ParkingObjectsTest(unittest.TestCase):
@@ -60,6 +76,21 @@ class ParkingObjectsTest(unittest.TestCase):
         np.testing.assert_allclose(points, [[2., 0.]])
         scan.ranges = [float('inf')]
         self.assertEqual(projection.pixels(scan).shape, (0, 2))
+
+    def test_left_mount_projects_left_beam_above_center(self):
+        data = left_mount_calibration()
+        projection = ScanProjection(data)
+        self.assertFalse(projection.measured)
+        np.testing.assert_allclose(projection.rotation, [[1, 0, 0], [0, 0, -1], [0, 1, 0]], atol=1e-12)
+        np.testing.assert_allclose(projection.translation, [0, -.05, -.275], atol=1e-12)
+        scan = SimpleNamespace(ranges=[2., 2., 2.], angle_min=-np.pi/2,
+                               angle_increment=np.pi/2, range_min=.1, range_max=15.)
+        np.testing.assert_array_equal(projection.pixels(scan), [[320, 228]])
+        scan.ranges[-1] = 1.
+        np.testing.assert_array_equal(projection.pixels(scan), [[320, 212]])
+        data['left_mount_estimate']['height_below_lidar_m'] = None
+        with self.assertRaisesRegex(ValueError, 'height_below_lidar_m'):
+            ScanProjection(data)
 
     def test_association_selects_measured_foreground_not_background(self):
         contour = np.array([[[0, 0]], [[100, 0]], [[100, 100]], [[0, 100]]], dtype=np.int32)
@@ -105,6 +136,44 @@ class CameraMessageTest(unittest.TestCase):
                     self.assertEqual(output.header, message.header)
                     actual = bridge.imgmsg_to_cv2(output, desired_encoding='bgr8')
                     np.testing.assert_array_equal(actual[450, 600], image[450, 600])
+        finally:
+            if node is not None:
+                node.destroy_node()
+            rclpy.try_shutdown()
+
+
+    def test_mount_estimate_shows_overlap_without_publishing_confirmed_objects(self):
+        rclpy.init(args=[])
+        node = None
+        try:
+            with TemporaryDirectory() as directory:
+                file = Path(directory)/'left-camera.json'
+                file.write_text(json.dumps(left_mount_calibration()))
+                node = ParkingObjectDiagnostic(parameter_overrides=[
+                    Parameter('calibration_file', value=str(file)),
+                    Parameter('scan_wait_sec', value=0.),
+                ])
+            node.overlay = Mock()
+            node.associations = Mock()
+            image = np.zeros((480, 640, 3), dtype=np.uint8)
+            cv2.rectangle(image, (260, 180), (380, 280), (240, 240, 240), -1)
+            message = CvBridge().cv2_to_imgmsg(image, encoding='bgr8')
+            message.header.frame_id = 'camera_optical'
+            message.header.stamp = node.get_clock().now().to_msg()
+            scan = LaserScan()
+            scan.header.frame_id = 'laser'
+            scan.header.stamp = message.header.stamp
+            scan.range_min, scan.range_max = .1, 15.
+            scan.angle_min, scan.angle_increment = np.pi/2-.04, .02
+            scan.ranges = [2.]*5
+            node.recent_scans.append(scan)
+            node.on_image(message)
+            packet = json.loads(node.associations.publish.call_args.args[0].data)
+            self.assertEqual(packet['projection_source'], 'mount_estimate')
+            self.assertEqual(packet['preview_match_count'], 1)
+            self.assertFalse(packet['calibrated'])
+            self.assertFalse(packet['valid'])
+            self.assertEqual(packet['objects'], [])
         finally:
             if node is not None:
                 node.destroy_node()

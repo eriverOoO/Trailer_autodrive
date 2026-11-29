@@ -85,8 +85,10 @@ class ParkingObjectDiagnostic(Node):
         image_qos = QoSProfile(depth=1) if reliable_image else qos_profile_sensor_data
         self.create_subscription(Image, 'image_raw', self.on_image, image_qos)
         self.create_timer(.02, self.process_pending_image)
+        self.projection_source = ('none' if self.projection is None else
+                                  'measured' if self.projection.measured else 'mount_estimate')
         self.get_logger().info(f'Vision detector: {self.detector_backend}; confidence={confidence:.2f}; '
-                               f'calibration={"loaded" if self.projection else "missing"}')
+                               f'projection={self.projection_source}')
 
     def scan_pixels(self, image_message, image):
         """Use a nearby stamped scan only when its frames and image size match."""
@@ -161,9 +163,15 @@ class ParkingObjectDiagnostic(Node):
             candidates, pixels, scan, matched = [], None, None, []
             status = str(exc)
             self.get_logger().warning(status, throttle_duration_sec=5)
+        measured = self.projection_source == 'measured'
+        estimated = self.projection_source == 'mount_estimate'
+        if estimated:
+            status = 'Left mount estimate | '+status
         association = String()
         association.data = json.dumps({
-            'calibrated': self.projection is not None, 'valid': scan is not None,
+            'calibrated': measured, 'valid': measured and scan is not None,
+            'projection_source': self.projection_source,
+            'preview_match_count': len(matched) if estimated else 0,
             'detector_backend': self.detector_backend,
             'image_stamp_ns': stamp_ns(message),
             'scan_stamp_ns': stamp_ns(scan) if scan is not None else None,
@@ -171,7 +179,7 @@ class ParkingObjectDiagnostic(Node):
             'image_candidates': [{'label': item.label, 'confidence': item.confidence,
                                   'box_xywh': list(cv2.boundingRect(item.contour))}
                                  for item in candidates],
-            'objects': matched, 'reason': status,
+            'objects': matched if measured else [], 'reason': status,
         }, allow_nan=False)
         self.associations.publish(association)
         overlay = draw_diagnostic(image, candidates, pixels, status)
