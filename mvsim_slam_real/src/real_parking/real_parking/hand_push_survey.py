@@ -1,4 +1,4 @@
-"""LiDAR-only hand-push observations and conditional plans; no control publisher."""
+"""Hand-push observations and conditional plans; no control publisher."""
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import copy
@@ -10,6 +10,7 @@ import time
 import numpy as np
 import rclpy
 from rclpy.node import Node
+from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.qos import QoSProfile, DurabilityPolicy, qos_profile_sensor_data
@@ -24,6 +25,7 @@ from tf2_ros import Buffer, TransformListener, TransformException
 import yaml
 
 from real_vehicle_bridge.geometry import VehicleGeometry
+from .camera_association import CameraAssociationEvidence
 from .two_structure_gap import PairConfig, PairObservation, observe_two_structure_gap
 from .nodes import grid_from_message
 from .bootstrap import install_b
@@ -35,12 +37,18 @@ def stamp_ns(stamp):
     return stamp.sec*10**9+stamp.nanosec
 
 
-class HandPushSurvey(Node):
+class HandPushSurvey(CameraAssociationEvidence, Node):
     def __init__(self):
         super().__init__('hand_push_survey')
         for key, value in dict(geometry_file='', test_params_file='', slot_width=0.,
-                               planner_timeout=30.).items():
+                               planner_timeout=30.,
+                               camera_evidence_lifetime_s=180., camera_stream_timeout_s=1.,
+                               camera_object_labels=['ride_on_car'], camera_min_confidence=.65).items():
             self.declare_parameter(key, value)
+        self.require_camera = self.declare_parameter(
+            'require_camera', False, ParameterDescriptor(read_only=True)).value
+        self.use_camera = self.declare_parameter(
+            'use_camera', False, ParameterDescriptor(read_only=True)).value or self.require_camera
         self.vehicle = VehicleGeometry(self.get_parameter('geometry_file').value)
         self.geometry = self.vehicle.model()
         self.footprints = Footprints(*self.vehicle.polygons(), self.geometry)
@@ -53,7 +61,9 @@ class HandPushSurvey(Node):
                   for key, value in vars(PairConfig()).items()}
         if self.get_parameter('slot_width').value:
             config['slot_width'] = self.get_parameter('slot_width').value
-        config['min_gap_length'] = max(config['min_gap_length'], float(self.footprints.size[0])+.36)
+        rig_length = float(self.footprints.size[0])
+        self.minimum_plan_length = max(config['min_gap_length'], rig_length+.36)
+        config['min_gap_length'] = rig_length
         self.config = PairConfig(**config)
         g = self.vehicle.values
         # Whole-rig diagonal is a deliberately generous distance from the LiDAR.
@@ -62,6 +72,10 @@ class HandPushSurvey(Node):
                                       max(g['tractor_width'], g['trailer_width']))+.18
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, self)
+        self.init_camera_evidence(self.tf)
+        if self.use_camera:
+            self.create_subscription(String, '/parking_vision/associations', self.on_associations,
+                                     qos_profile_sensor_data)
         q = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.map = None
         self.receipts = {}
@@ -156,8 +170,21 @@ class HandPushSurvey(Node):
 
     def observe(self):
         m = self.map
+        camera_ready = self.use_camera and self.camera_stream_ready()
+        evidence = []
+        if camera_ready:
+            try:
+                evidence = self.evidence_in_map(m.header.frame_id)
+            except (ValueError, TransformException) as exc:
+                self.camera_reason = str(exc)
+                camera_ready = False
         self.observation = observe_two_structure_gap(grid_from_message(m), self.road, self.config,
-            require_camera=False, minimum_goal_width=float(self.footprints.size[1])+.36)
+            require_camera=self.require_camera, camera_evidence=evidence,
+            minimum_goal_width=float(self.footprints.size[1])+.36,
+            minimum_plan_length=self.minimum_plan_length)
+        if self.require_camera and not camera_ready:
+            self.observation.target = None
+            self.observation.reason = 'camera unavailable: '+self.camera_reason
         target = self.observation.target
         key = stamp_ns(m.header.stamp)
         if target is None:
@@ -174,9 +201,10 @@ class HandPushSurvey(Node):
         target = obs.lidar_target
         self.emit('observation', dict(stamp_ns=self.get_clock().now().nanoseconds,
             map_stamp_ns=key, frame_id=m.header.frame_id, mode='manual', survey_only=True,
-            valid=obs.target is not None, lidar_pair_seen=target is not None,
-            camera_confirmed=False, require_camera=False, lidar_only_motion=False,
-            camera_stream_ready=False, reason=obs.reason, free_fraction=obs.free_fraction,
+            valid=obs.target is not None, lidar_pair_seen=target is not None, narrow=obs.narrow,
+            camera_confirmed=obs.camera_confirmed, require_camera=self.require_camera,
+            use_camera=self.use_camera, lidar_only_motion=False,
+            camera_stream_ready=camera_ready, reason=obs.reason, free_fraction=obs.free_fraction,
             center=target.center.tolist() if target else None, heading=target.heading if target else None,
             length=target.length if target else None, width=target.width if target else self.config.slot_width,
             rear_depth_m=obs.rear_depth_m, structures_found=obs.structures,
@@ -186,7 +214,8 @@ class HandPushSurvey(Node):
             wall_points=[sample_points(p) for p in obs.walls]))
 
     def stop_distance(self, pose):
-        if self.observation.target is None or len(self.targets) < 3 or len(self.observation.components) != 2:
+        if (self.observation.target is None or len(self.targets) < 3 or len(self.observation.components) != 2
+                or not self.camera_ready()):
             return None
         along = np.array([math.cos(self.road[2]), math.sin(self.road[2])])
         far = max(float(np.max((p-self.road[:2])@along)) for p in self.observation.components)
@@ -216,6 +245,10 @@ class HandPushSurvey(Node):
             if self.road is None:
                 raise ValueError('탐색 기준 위치 대기')
             self.observe()
+            if self.require_camera and self.observation.reason.startswith('camera unavailable:'):
+                raise ValueError('보정된 카메라–LiDAR 대응 대기 · '+self.camera_reason)
+            if self.observation.narrow:
+                raise ValueError(f'좁은 주차공간 후보 · 참고 경로에는 길이 {self.minimum_plan_length:.2f} m 이상 필요')
             if self.observation.target is None or len(self.targets) < 3:
                 raise ValueError('새 지도 3장에서 안정적으로 확인한 공간이 필요합니다')
             if self.future is not None:
@@ -300,13 +333,17 @@ class HandPushSurvey(Node):
         state = ('stop' if self.stop_reason else 'waiting' if not ready else
                  'approaching' if remaining is not None else 'confirming' if self.targets else 'searching')
         text = self.stop_reason or reason or ('공간 확인 · 보수적 통과 위치까지 천천히 미세요' if remaining is not None else
-               f'라이다 공간 탐색 중 · 확인 {len(self.targets)}/3장 · 카메라는 참고 영상')
+               '보정된 카메라–LiDAR 대응 대기' if not self.camera_ready() else
+               '좁은 주차공간 후보 발견 · 탐색 계속' if self.observation.narrow else
+               f'공간 탐색 중 · 확인 {len(self.targets)}/3장 · ' +
+               ('LiDAR · 카메라 보조' if self.use_camera else 'LiDAR 탐지'))
         self.emit('guidance', dict(stamp_ns=self.get_clock().now().nanoseconds, state=state,
             reason=text, stop_requested=bool(self.stop_reason), stationary=ready and self.stationary(),
             distance_remaining_m=max(0., remaining) if remaining is not None else None, survey_only=True))
         self.emit('status', dict(state=self.stage if self.plan_attempted else '손밀기 탐색' if ready else '준비 대기',
             failure=self.failure or reason, survey_only=True, localization_ready=ready,
-            articulation_measured=False, camera_association=False))
+            articulation_measured=False, require_camera=self.require_camera, use_camera=self.use_camera,
+            camera_association=self.observation.camera_confirmed and self.camera_stream_ready()))
 
     def close(self):
         self.pool.shutdown(wait=False, cancel_futures=True)

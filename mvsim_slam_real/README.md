@@ -322,6 +322,13 @@ ros2 launch mvsim_slam_real_bringup parking_vision_diagnostic.launch.py \
 | `camera_matrix`, `distortion_coefficients` | OpenCV 핀홀 모델의 3×3 내부 행렬과 왜곡 계수 |
 | `lidar_to_camera_rotation`, `lidar_to_camera_translation_m` | 스캔 프레임에서 카메라 광학 프레임(+X 오른쪽, +Y 아래, +Z 앞)으로 변환하는 3×3 회전과 3개 이동값(m). `p_camera = R @ p_scan + t` |
 
+왼쪽을 보는 장착의 초기 투영을 확인할 때는 실측 내부 보정과 프레임 필드는 그대로 두고,
+두 실측 외부 변환 필드 대신 `"left_mount_estimate": {"height_below_lidar_m": <높이차>}`를
+넣습니다. 높이차는 LiDAR가 카메라보다 높은 거리(m)입니다. 생략 가능한 초기값은
+`forward_m=0`, `left_m=0.275`, `yaw_deg=90`, `pitch_deg=0`, `roll_deg=0`입니다.
+장착 값의 축은 LiDAR 기준 전방·왼쪽·위이고, 각도는 오른손 기준입니다.
+추정 상태는 영상 오버레이에 표시되며, 실제 주차공간 확정에는 실측 외부 변환을 사용합니다.
+
 청록색 점은 투영된 스캔이고 후보마다 윤곽 안에 들어간 반사점 수를 표시합니다. 가려진 배경 점도 겹칠 수 있으므로 정지 상태에서 실제 위치가 일치하는지 먼저 확인합니다. 시간 차이는 메시지 헤더 기준이며 스캔 중 차량 움직임은 보정하지 않습니다. 이 결과는 진단 영상으로 발행됩니다.
 
 개별 perception 엔트리: `image_publisher_node`, `yolov8_node`, `parking_space_detector_node`, `parking_space_info_extractor_node`, `car_detector_node` (camera_perception_pkg), `path_visualizer_node`, `yolov8_visualizer_node` (debug_pkg). 기존 motion_planner_node와 parking_space_path_planner_node(decision_making_pkg)는 보존했지만 새 제어와 동시에 실행하지 않습니다. 이 환경의 ROS Python에서 torch가 없어 YOLO 런타임은 미검증/의존성 미충족입니다. 모델 weights도 별도 준비해야 하며 핵심 빌드·실행에는 영향을 주지 않습니다. 시스템 Python 패키지는 변경하지 않았습니다.

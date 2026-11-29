@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import math
 
 import numpy as np
-from scipy.ndimage import binary_dilation, label
+from scipy.ndimage import binary_dilation, find_objects, label
 from scipy.spatial import cKDTree
 
 from .bootstrap import load
@@ -75,6 +75,7 @@ class PairObservation(GapObservation):
     rear_depth_m: float | None = None  # entrance -> measured rear boundary
     walls: tuple = ()                  # long occupied runs (walls) in the left window
     structures: int = 0                # structure candidates found
+    narrow: bool = False
     rejected_pairs: tuple = ()         # (gap_length_m or None, reason) of pairs not used
 
 
@@ -179,16 +180,37 @@ def split_wall(local, points, config, resolution):
     return structures
 
 
+def connected_wall_returns(grid, points, along, minimum_length):
+    """Use raw connected cells to keep isolated specks from defining a rear wall."""
+    cells = grid.world_to_cell(points)
+    cells -= cells.min(axis=0)
+    mask = np.zeros(tuple(cells.max(axis=0)[::-1]+1), dtype=bool)
+    mask[cells[:, 1], cells[:, 0]] = True
+    labels, _ = label(mask, structure=np.ones((3, 3), dtype=bool))
+    point_labels = labels[cells[:, 1], cells[:, 0]]
+    order = np.argsort(point_labels)
+    cuts = np.flatnonzero(np.diff(point_labels[order]))+1
+    parts = (points[group] for group in np.split(order, cuts))
+    return [part for part in parts if np.ptp(part @ along) >= minimum_length]
+
+
 def observe_two_structure_gap(grid, road_pose, config=PairConfig(), *,
-                              camera_evidence=(), require_camera=True, minimum_goal_width=0.):
+                              camera_evidence=(), require_camera=True, minimum_goal_width=0.,
+                              minimum_plan_length=None):
     """Measure left-side facing edges; bay depth from a measured rear wall or configured.
 
     Heading is the line between the two road-facing structure anchors, bounded
     by the initial road-heading prior. Unknown space is never filled here.
+    A minimum plan length selects the hand-push survey: find same-row pairs
+    by geometry and show short bays without sending them to the planner.
     """
     road_pose = np.asarray(road_pose, dtype=float)
     if road_pose.shape != (3,) or not np.isfinite(road_pose).all():
         raise ValueError('Expected finite initial road pose [x,y,yaw]')
+    survey = minimum_plan_length is not None
+    # Four connected cells on the 5 cm field map, scaled to other resolutions.
+    speck_cells = (max(config.max_speck_cells, int(.01/grid.resolution**2+1e-6))
+                   if survey else config.max_speck_cells)
     result = PairObservation(reason='waiting for two observed left-side structures (found 0)')
     ji = np.argwhere(grid.data >= 50)
     if not len(ji):
@@ -206,12 +228,13 @@ def observe_two_structure_gap(grid, road_pose, config=PairConfig(), *,
 
     def add(points):
         local = transform(points-road_pose[:2], [0, 0], -road_pose[2])
-        anchor = np.array([(local[:, 0].min()+local[:, 0].max())/2, local[:, 1].min()])
-        components.append((anchor, points, float(np.ptp(local[:, 0]))))
+        lo, hi = local.min(axis=0), local.max(axis=0)
+        anchor = np.array([(lo[0]+hi[0])/2, lo[1]])
+        components.append((anchor, points, float(hi[0]-lo[0]), float(hi[1]-lo[1])))
 
-    # Iterate labels of occupied cells only, not all dilated background labels.
-    for k in np.unique(labels[mask]):
-        cells = np.argwhere(mask & (labels == k))
+    for k, region in enumerate(find_objects(labels), start=1):
+        cells = np.argwhere(mask[region] & (labels[region] == k))
+        cells += [axis.start for axis in region]
         if len(cells) < config.min_structure_cells:
             continue
         points = grid.cell_to_world(cells[:, ::-1])
@@ -232,15 +255,36 @@ def observe_two_structure_gap(grid, road_pose, config=PairConfig(), *,
         result.components = tuple(c[1] for c in components)
         result.reason = f'waiting for two observed left-side structures (found {len(components)})'
         return result
-    valid, provisional, rejected = [], [], []
+    valid, narrow_candidates, provisional, rejected = [], [], [], []
     pad = grid.resolution/math.sqrt(2)
-    for i, (a, first, _) in enumerate(components):
-        for j in range(i+1, min(i+5, len(components))):
-            b, second, _ = components[j]
-            # Skip only parts recessed behind both faces (rear wall pieces), never a front object.
-            between = [c[0][1] for c in components[i+1:j]]
-            if between and min(between) < max(a[1], b[1])+config.structure_protrusion_m:
-                break
+    if survey:
+        road_along = np.array([math.cos(road_pose[2]), math.sin(road_pose[2])])
+        wall_parts = [connected_wall_returns(grid, c[1], road_along, config.min_wall_piece_m)
+                      if c[2] >= config.min_wall_piece_m else [] for c in components]
+        walls = [part for points in walls
+                 for part in connected_wall_returns(grid, points, road_along, config.min_wall_piece_m)]
+        wall_points = np.vstack(walls) if walls else np.zeros((0, 2))
+        result.walls = tuple(walls)
+    # Survey endpoint shapes can be partial returns. Keep rear wall pieces for
+    # depth estimation, but compare endpoints on the roadside row.
+    endpoints = [i for i, (anchor, points, length, depth) in enumerate(components)
+                 if not survey or (anchor[0] > 0 and .8 <= anchor[1] <= 2.
+                                   and .22 <= length <= 1.30 and .18 <= depth <= .80
+                                   and len(points)*grid.resolution**2 >= .03-1e-8)]
+    for position, i in enumerate(endpoints):
+        a, first, _, _ = components[i]
+        stop = len(endpoints) if survey else position+5
+        for j in endpoints[position+1:stop]:
+            b, second, _, _ = components[j]
+            if survey:
+                # Same-row endpoints must have similar distance from the road.
+                # Check occupancy in the actual proposed bay below.
+                if abs(a[1]-b[1]) > .30:
+                    continue
+            else:
+                between = [c[0][1] for c in components[i+1:j]]
+                if between and min(between) < max(a[1], b[1])+config.structure_protrusion_m:
+                    break
             angle = math.atan2(b[1]-a[1], b[0]-a[0])
             if abs(angle) > math.radians(config.max_heading_deg):
                 rejected.append((None, f'pair heading {math.degrees(angle):.1f} deg > {config.max_heading_deg:.1f}'))
@@ -254,10 +298,14 @@ def observe_two_structure_gap(grid, road_pose, config=PairConfig(), *,
                 rejected.append((length, f'gap {length:.2f} m outside {config.min_gap_length:.2f}..'
                                          f'{config.max_gap_length:.2f} m'))
                 continue
+            below_plan_length = survey and length < minimum_plan_length
+            camera = bool(camera_evidence) and camera_confirms_pair(
+                (first, second), camera_evidence, config.camera_match_distance_m)
             entrance = float((one[:, 1].min()+two[:, 1].min())/2-pad)
             # Nearest wall cell behind the entrance inside the gap span is the rear boundary;
             # the bay's inner edge sits on it when within slot_width.
-            pieces = [c[1] for c in components[i+1:j] if c[2] >= config.min_wall_piece_m]
+            pieces = ([part for group in wall_parts[i+1:j] for part in group] if survey else
+                      [c[1] for c in components[i+1:j] if c[2] >= config.min_wall_piece_m])
             rear_points = np.vstack([wall_points, *pieces])
             depth = None
             if len(rear_points):
@@ -275,40 +323,62 @@ def observe_two_structure_gap(grid, road_pose, config=PairConfig(), *,
                             'two LiDAR structures; inner edge on measured rear wall' if depth is not None
                             else 'two LiDAR structures; fixed lateral depth; no rear wall within depth')
             free, fraction, unknown, blob = observed_interior(
-                grid, target, config.interior_margin_m, config.max_unknown_fraction, config.max_speck_cells)
+                grid, target, config.interior_margin_m, config.max_unknown_fraction, speck_cells)
+            occupied_fraction = max(0., 1.-fraction-unknown)
+            dense_specks = survey and occupied_fraction > .02+1e-9
+            free = free and not dense_specks
             target.depth_observed = free
-            clear_of_obstacles = blob is not None and blob <= config.max_speck_cells
-            camera = camera_confirms_pair((first, second), camera_evidence,
-                                         config.camera_match_distance_m)
+            clear_of_obstacles = blob is not None and blob <= speck_cells and not dense_specks
+            eligible = clear_of_obstacles and (camera or not require_camera)
+            narrow = eligible and free and below_plan_length
             if blob is None:
                 reason = 'bay interior outside usable detection grid'
+            elif dense_specks:
+                reason = f'gap found; occupied cells comprise {occupied_fraction:.1%} of bay interior (maximum 2%)'
             elif not clear_of_obstacles:
                 reason = (f'gap found; interior blocked or unknown (free={fraction:.3f}, '
                           f'unknown={unknown:.3f}/{config.max_unknown_fraction:.3f}, '
-                          f'occupied_group_cells={blob}/{config.max_speck_cells})')
+                          f'occupied_group_cells={blob}/{speck_cells})')
             elif require_camera and not camera:
                 reason = 'waiting for calibrated camera confirmation of both LiDAR structures'
+            elif below_plan_length:
+                reason = f'gap {length:.2f} m below planning minimum {minimum_plan_length:.2f} m'
             elif not free:
                 reason = 'pair confirmed; depth unobserved; verify parking path on measured grid'
             elif camera:
                 reason = 'two structures and observed free interior confirmed'
+            elif survey:
+                reason = 'LiDAR roadside pair and observed free interior confirmed'
             else:
                 reason = 'LiDAR-only test: camera confirmation bypassed'
             observation = PairObservation(
                 first_obstacle=True, gap_seen=True, second_obstacle=True,
-                target=target if clear_of_obstacles and (camera or not require_camera) else None,
+                target=target if eligible and not below_plan_length else None,
                 obstacle_intervals=((float(one[:, 0].min()-pad), start),
                                     (end, float(two[:, 0].max()+pad))),
                 lidar_target=target, components=(first, second), free_fraction=fraction,
                 camera_confirmed=camera, rear_wall=depth is not None, rear_depth_m=depth,
                 walls=tuple(walls), structures=len(components),
-                reason=reason)
-            (valid if observation.target is not None else provisional).append(observation)
-    choices = valid or provisional
+                reason=reason, narrow=narrow)
+            if observation.target is not None:
+                valid.append(observation)
+            elif narrow:
+                narrow_candidates.append(observation)
+            else:
+                provisional.append(observation)
+    choices = ((valid+narrow_candidates) if survey else (valid or narrow_candidates)) or provisional
     if choices:
-        # Prefer confirmed pairs, then the nearest bay along the initial road.
-        result = min(choices, key=lambda obs: (not obs.lidar_target.depth_observed,
-                                              np.linalg.norm(obs.lidar_target.center-road_pose[:2])))
+        def distance(observation):
+            return float(np.linalg.norm(observation.lidar_target.center-road_pose[:2]))
+
+        result = min(choices, key=lambda obs: (not obs.lidar_target.depth_observed, distance(obs)))
+        if survey:
+            # Camera evidence breaks ties between nearby, equally observed bays.
+            supported = [obs for obs in choices if obs.camera_confirmed
+                         and obs.lidar_target.depth_observed == result.lidar_target.depth_observed
+                         and distance(obs) <= distance(result)+.35]
+            if supported:
+                result = min(supported, key=distance)
     else:
         result.components = tuple(c[1] for c in components)
         result.reason = (f'{len(components)} structures found but no usable pair: '

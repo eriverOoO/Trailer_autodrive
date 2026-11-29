@@ -4,7 +4,7 @@ from pathlib import Path
 import shlex
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -23,17 +23,22 @@ def nodes(context):
     if reliability not in ('auto', 'reliable', 'best_effort'):
         raise RuntimeError('image_reliability must be auto, reliable or best_effort')
     reliable_image = (bool(camera_path) or backend == 'ride_on_onnx') if reliability == 'auto' else reliability == 'reliable'
+    optional = LaunchConfiguration('optional_camera', default='false').perform(context) == 'true'
     model = LaunchConfiguration('detector_model').perform(context)
     python = LaunchConfiguration('vision_python').perform(context)
     if backend == 'ride_on_onnx':
         default_model, default_python = ride_on_assets()
         model, python = model or default_model, python or default_python
         if not model or not Path(model).expanduser().is_file():
-            raise RuntimeError('Ride-on ONNX model missing; run tools/prepare_ride_on_runtime.sh '
-                               'or set detector_model')
+            reason = 'Ride-on ONNX model missing; run tools/prepare_ride_on_runtime.sh or set detector_model'
+            if optional:
+                return [LogInfo(msg='Camera aid skipped: '+reason)]
+            raise RuntimeError(reason)
         if not python or not os.access(Path(python).expanduser(), os.X_OK):
-            raise RuntimeError('Vision Python runtime missing; run tools/prepare_ride_on_runtime.sh '
-                               'or set vision_python')
+            reason = 'Vision Python runtime missing; run tools/prepare_ride_on_runtime.sh or set vision_python'
+            if optional:
+                return [LogInfo(msg='Camera aid skipped: '+reason)]
+            raise RuntimeError(reason)
     if python:
         python = str(Path(python).expanduser().absolute())
         # Preserve a virtualenv's symlink path: resolving it would use system Python.
@@ -79,5 +84,6 @@ def generate_launch_description():
         DeclareLaunchArgument('detector_confidence', default_value='0.65'),
         DeclareLaunchArgument('vision_python', default_value=''),
         DeclareLaunchArgument('image_reliability', default_value='auto'),
+        DeclareLaunchArgument('optional_camera', default_value='false'),
         OpaqueFunction(function=nodes),
     ])

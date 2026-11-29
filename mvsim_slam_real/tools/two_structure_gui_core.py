@@ -11,7 +11,10 @@ import shlex
 import numpy as np
 
 MODES = {
-    'survey_manual': ('영상+LiDAR · 보정/IMU 없이 손밀기 → 참고 경로',
+    'survey_camera': ('LiDAR + 카메라 보조 · IMU 없이 손밀기 → 참고 경로',
+                      {'survey_only': 'true', 'manual_survey': 'true', 'require_camera': 'false',
+                       'survey_camera_aid': 'true'}),
+    'survey_manual': ('LiDAR · IMU 없이 손밀기 → 참고 경로',
                       {'survey_only': 'true', 'manual_survey': 'true', 'require_camera': 'false'}),
     # key: (label, launch arguments)
     'lidar_manual': ('1. LiDAR · 손으로 밀기 → 계획',
@@ -46,9 +49,10 @@ def lidar_height(geometry_file):
 def placement_guide(mode, height=None):
     """Short placement rules shown in the window (Korean)."""
     manual = MODES.get(mode, ('', {}))[1].get('manual_survey') == 'true'
-    if mode == 'survey_manual':
-        return ('[보정/IMU 없이 손밀기]\n현재 실행 중인 카메라·LiDAR·SLAM을 사용합니다.\n'
-                '카메라는 영상·BBox 참고용, 공간 후보는 LiDAR로 탐지합니다.\n'
+    if MODES.get(mode, ('', {}))[1].get('survey_only') == 'true':
+        sensors = ('LiDAR로 공간을 찾고, 보정된 카메라로 비슷한 후보를 구분합니다.\n' if mode == 'survey_camera'
+                   else '공간 후보는 LiDAR로 탐지합니다.\n')
+        return ('[IMU 없이 손밀기]\n현재 실행 중인 LiDAR·SLAM을 사용합니다.\n'+sensors+
                 '출발 위치에서 약 1초간 멈추면 탐색 기준을 잡습니다.\n'
                 '빨간 밀기 중지 + 반복음이 나오면 멈추세요. 실제 제동은 하지 않습니다.\n'
                 '관절각 미측정: 정지 안내에는 전체 차체 크기의 보수적인 통과 여유를 사용합니다.\n'
@@ -131,7 +135,7 @@ def primary_action(mode):
     """Only offer the start service appropriate for the selected survey mode."""
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}')
-    if mode == 'survey_manual':
+    if MODES[mode][1].get('survey_only') == 'true':
         return 'start_parking', '정지 후 참고 경로 계획'
     if MODES[mode][1].get('manual_survey') == 'true':
         return 'start_parking', '경로 계획 시작'
@@ -143,30 +147,28 @@ def launch_arguments(settings):
     mode = settings.get('mode', 'lidar_manual')
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}')
-    if mode == 'survey_manual':
-        if settings.get('enable_actuation'):
-            raise ValueError('보정/IMU 없는 손밀기 모드는 모터를 구동할 수 없습니다.')
-        slot = str(settings.get('slot_width', '')).strip()
-        if slot and (not math.isfinite(float(slot)) or not .5 <= float(slot) <= 3.):
-            raise ValueError('slot_width must be 0.5..3.0 m')
-        return ['survey_only:=true', 'manual_survey:=true', 'require_camera:=false',
-                'start_stack:=false', 'start_g6_driver:=false', 'enable_actuation:=false',
-                'enable_rviz:=false']+([f'slot_width:={float(slot):.3f}'] if slot else [])
-    camera = MODES[mode][1].get('require_camera') == 'true'
+    survey = MODES[mode][1].get('survey_only') == 'true'
+    camera_required = MODES[mode][1].get('require_camera') == 'true'
+    camera = camera_required or mode == 'survey_camera'
     args = {'development_mode': 'false', 'start_g6_driver': 'true', **MODES[mode][1]}
     manual = args.get('manual_survey') == 'true'
-    for name in ('lidar_port', 'tractor_imu_port', 'trailer_imu_port'):
-        value = str(settings.get(name, '')).strip()
-        if not value:
-            raise ValueError(f'{name} is required')
-        args[name] = value
+    if survey:
+        if settings.get('enable_actuation'):
+            raise ValueError('센서만 사용하는 손밀기 모드는 모터를 구동할 수 없습니다.')
+        args.update(start_stack='false', start_g6_driver='false')
+    else:
+        for name in ('lidar_port', 'tractor_imu_port', 'trailer_imu_port'):
+            value = str(settings.get(name, '')).strip()
+            if not value:
+                raise ValueError(f'{name} is required')
+            args[name] = value
     if camera:
         for name, explanation in (
                 ('camera_path', '카메라 장치 경로가 비어 있습니다. [연결 설정]의 [카메라]에 C920 장치 경로를 입력하세요.'),
                 ('calibration_file', '실측 카메라–LiDAR 보정 파일이 없습니다. [연결 설정]의 [카메라 보정]을 지정하세요. '
                  '현재 영상·점군 보기는 가능하지만 결합 판정과 주차 탐색은 준비되지 않았습니다.')):
             value = str(settings.get(name, '')).strip()
-            if not value:
+            if not value and camera_required and not (survey and name == 'camera_path'):
                 raise ValueError(explanation)
             args[name] = value
         args['detector_backend'] = 'ride_on_onnx'
@@ -183,7 +185,9 @@ def launch_arguments(settings):
         if model:
             args['detector_model'] = model
     else:
-        args.update(allow_lidar_only_motion='true', enable_camera_diagnostic='false')
+        args['enable_camera_diagnostic'] = 'false'
+        if not survey:
+            args['allow_lidar_only_motion'] = 'true'
     slot = str(settings.get('slot_width', '')).strip()
     if slot:
         value = float(slot)
@@ -199,7 +203,7 @@ def launch_arguments(settings):
         if not port:
             raise ValueError('arduino_port is required when motors are enabled')
         args['arduino_port'] = port
-    args['enable_rviz'] = 'true' if settings.get('enable_rviz') else 'false'
+    args['enable_rviz'] = 'true' if not survey and settings.get('enable_rviz') else 'false'
     return [f'{k}:={v}' for k, v in args.items()]
 
 
@@ -219,6 +223,10 @@ EXPLANATIONS = [
     (r'pair confirmed; depth unobserved', '두 구조물 간격 확인 · 안쪽 깊이 일부 미관측',
      '계획기가 관측된 공간에서 진입 경로를 확인합니다.'),
     (r'two structures and observed free interior confirmed', '두 구조물과 공간 내부 확인 완료 (카메라 확인 포함)', ''),
+    (r'LiDAR roadside pair and observed free interior confirmed',
+     'LiDAR 공간 확인 완료 · 양 끝 구조물과 내부 확인', ''),
+    (r'gap found; occupied cells comprise ([\d.]+)% of bay interior',
+     '공간 내부 점유 비율 {0}%가 허용치 2%를 넘었습니다', ''),
     (r'LiDAR-only test: camera confirmation bypassed', 'LiDAR만으로 공간 확인 완료 (카메라 확인 생략)', ''),
     (r'waiting for two observed left-side structures \(found (\d+)\)',
      '왼쪽 구조물 후보가 2개 미만입니다 (찾은 개수: {0})',
@@ -226,6 +234,8 @@ EXPLANATIONS = [
      '벽에 붙어 있다면 벽보다 15 cm 이상 튀어나왔는지 확인하세요. 지도에서 파란 점이 구조물 후보입니다.'),
     (r'waiting for two observed left-side structures', '왼쪽 구조물 후보가 2개 미만입니다',
      '구조물 위치와 LiDAR 높이를 확인하세요.'),
+    (r'gap ([0-9.]+) m below planning minimum ([0-9.]+) m',
+     '좁은 주차공간 후보 · {0} m (참고 경로 최소 {1} m)', ''),
     (r'structures found but no usable pair: (.*)', '구조물은 찾았지만 쌍을 만들 수 없습니다: {0}',
      '간격이 허용 범위(기본 2.60~6.00 m, 전체 차체 길이 + 0.36 m 이상)인지, 두 구조물이 진행방향과 나란한지(10° 이내), '
      '두 구조물 사이 앞쪽에 다른 물체가 없는지 확인하세요.'),
@@ -406,7 +416,13 @@ def camera_status(association=None, image_age=None, association_age=None, fps=0.
         result['detection'] = f'차체 후보 {len(cars)}개'+(f' · 최대 신뢰도 {max(scores):.0%}' if scores else '')
     else:
         result['detection'] = '차체 미검출' if association.get('detector_backend')=='ride_on_onnx' else '색상·윤곽 진단 · 전동차 모델 미사용'
-    if association.get('calibrated') is not True:
+    if association.get('projection_source') == 'mount_estimate':
+        if type(association.get('scan_stamp_ns')) is int:
+            count = association.get('preview_match_count', 0)
+            result['association'] = f'좌측 장착 추정 · 대응 {count}개 · 투영 확인용'
+        else:
+            result['association'] = '좌측 장착 추정 · 투영 대기'
+    elif association.get('calibrated') is not True:
         result['association'] = '보정 없음 · 라이다 대응 전'
     elif association.get('valid') is not True:
         result['association'] = '보정 적용 · 라이다 대응 대기: '+str(association.get('reason', '입력 확인 필요'))

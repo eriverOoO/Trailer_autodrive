@@ -52,8 +52,24 @@ def detect_candidates(image, roi_top=0.25, cone_hue_min=3, cone_hue_max=28,
     return candidates
 
 
+def left_mount_transform(mount):
+    """Convert a camera mount in LiDAR axes into scan-to-optical R and t."""
+    center = np.array([mount.get('forward_m', 0.), mount.get('left_m', .275),
+                       -float(mount['height_below_lidar_m'])], dtype=float)
+    angles = np.deg2rad(np.array([mount.get('roll_deg', 0.), mount.get('pitch_deg', 0.),
+                                 mount.get('yaw_deg', 90.)], dtype=float))
+    if not (np.isfinite(center).all() and np.isfinite(angles).all()
+            and center[1] > 0 and center[2] <= 0):
+        raise ValueError('Invalid left camera mount estimate')
+    roll, pitch, yaw = (cv2.Rodrigues(vector)[0] for vector in np.diag(angles))
+    body_to_scan = yaw @ pitch @ roll
+    body_to_optical = np.array([[0., -1., 0.], [0., 0., -1.], [1., 0., 0.]])
+    rotation = body_to_optical @ body_to_scan.T
+    return rotation, -rotation @ center
+
+
 class ScanProjection:
-    """Project scan-frame points into a measured camera optical frame."""
+    """Project scan-frame points into a camera optical frame."""
 
     def __init__(self, data):
         self.image_size = tuple(data['image_size'])
@@ -61,8 +77,16 @@ class ScanProjection:
         self.scan_frame = data['scan_frame']
         self.matrix = np.asarray(data['camera_matrix'], dtype=np.float64)
         self.distortion = np.asarray(data['distortion_coefficients'], dtype=np.float64)
-        self.rotation = np.asarray(data['lidar_to_camera_rotation'], dtype=np.float64)
-        self.translation = np.asarray(data['lidar_to_camera_translation_m'], dtype=np.float64)
+        self.measured = 'left_mount_estimate' not in data
+        if self.measured:
+            self.rotation = np.asarray(data['lidar_to_camera_rotation'], dtype=np.float64)
+            self.translation = np.asarray(data['lidar_to_camera_translation_m'], dtype=np.float64)
+        else:
+            mount = data['left_mount_estimate']
+            if (not isinstance(mount, dict) or mount.get('height_below_lidar_m') is None
+                    or 'lidar_to_camera_rotation' in data or 'lidar_to_camera_translation_m' in data):
+                raise ValueError('Use either measured extrinsics or a left_mount_estimate with height_below_lidar_m')
+            self.rotation, self.translation = left_mount_transform(mount)
         if (len(self.image_size) != 2 or any(type(n) is not int or n <= 0 for n in self.image_size)
                 or not all(isinstance(frame, str) and frame.strip()
                            for frame in (self.camera_frame, self.scan_frame))
