@@ -170,7 +170,8 @@ def launch_arguments(settings):
             value = str(settings.get(name, '')).strip()
             if not value and camera_required and not (survey and name == 'camera_path'):
                 raise ValueError(explanation)
-            args[name] = value
+            if value:
+                args[name] = value
         args['detector_backend'] = 'ride_on_onnx'
         confidence = float(settings.get('detector_confidence', '.65'))
         if not math.isfinite(confidence) or not 0 < confidence < 1:
