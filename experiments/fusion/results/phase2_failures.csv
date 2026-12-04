@@ -1,0 +1,194 @@
+scenario,seed,arm_label,mode,status,reason
+cones,101,D (ViT-L),field,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,202,D (ViT-L),field,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,303,D (ViT-L),field,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,101,A,field,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,101,B,field,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,101,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+cones,101,D (ViT-S),field,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,202,A,field,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,202,B,field,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,202,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+cones,202,D (ViT-S),field,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,303,A,field,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,303,B,field,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,303,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+cones,303,D (ViT-S),field,failed,Cartographer produced no pose/map (no LiDAR returns)
+corridor,101,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+corridor,202,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+corridor,303,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+lighting,101,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+lighting,202,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+lighting,303,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+lobby,101,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+lobby,202,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+lobby,303,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+low_car,101,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+low_car,202,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+low_car,303,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+occlusion,101,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+occlusion,202,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+occlusion,303,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+reflective,101,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+reflective,202,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+reflective,303,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+tall,101,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+tall,202,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+tall,303,C,field,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+cones,101,D (ViT-L),geometry,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,202,D (ViT-L),geometry,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,303,D (ViT-L),geometry,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,101,A,geometry,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,101,B,geometry,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,101,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+cones,101,D (ViT-S),geometry,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,202,A,geometry,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,202,B,geometry,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,202,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+cones,202,D (ViT-S),geometry,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,303,A,geometry,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,303,B,geometry,failed,Cartographer produced no pose/map (no LiDAR returns)
+cones,303,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+cones,303,D (ViT-S),geometry,failed,Cartographer produced no pose/map (no LiDAR returns)
+corridor,101,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+corridor,202,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+corridor,303,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+lighting,101,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+lighting,202,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+lighting,303,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+lobby,101,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+lobby,202,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+lobby,303,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+low_car,101,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+low_car,202,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+low_car,303,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+occlusion,101,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+occlusion,202,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+occlusion,303,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+reflective,101,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+reflective,202,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+reflective,303,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+tall,101,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+tall,202,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+tall,303,C,geometry,unverified,official PointDiT not runnable: gated DINOv3 weights missing (phase1/pointdit_infer.py)
+corridor,101,D (ViT-L),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+corridor,202,D (ViT-L),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+lighting,101,D (ViT-L),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+lighting,202,D (ViT-L),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+lighting,303,D (ViT-L),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+lobby,101,D (ViT-L),field,no_bay,18 structures found but no usable pair: pair heading 68.3 deg > 10.0; pair heading 44.0 deg > 10.0; pair heading -62.0 deg > 10.0
+lobby,202,D (ViT-L),field,no_bay,19 structures found but no usable pair: pair heading -70.8 deg > 10.0; pair heading -58.7 deg > 10.0; pair heading 70.0 deg > 10.0
+lobby,303,D (ViT-L),field,no_bay,22 structures found but no usable pair: pair heading -88.6 deg > 10.0; pair heading 48.2 deg > 10.0; pair heading -62.1 deg > 10.0
+low_car,202,D (ViT-L),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+occlusion,101,D (ViT-L),field,no_bay,"gap found; interior blocked or unknown (free=0.968, unknown=0.000/0.100, occupied_group_cells=84/2)"
+occlusion,202,D (ViT-L),field,no_bay,"gap found; interior blocked or unknown (free=0.968, unknown=0.000/0.100, occupied_group_cells=48/2)"
+occlusion,303,D (ViT-L),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+reflective,101,D (ViT-L),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+reflective,202,D (ViT-L),field,no_bay,2 structures found but no usable pair: gap 11.88 m outside 2.60..6.00 m
+reflective,303,D (ViT-L),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+tall,101,D (ViT-L),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+tall,202,D (ViT-L),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+tall,303,D (ViT-L),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+cones,101,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+cones,202,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+cones,303,E,field,no_bay,"gap found; interior blocked or unknown (free=0.679, unknown=0.313/0.100, occupied_group_cells=4/2)"
+corridor,101,B,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+corridor,101,D (ViT-S),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+corridor,101,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+corridor,202,B,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+corridor,202,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+corridor,303,D (ViT-S),field,no_bay,8 structures found but no usable pair: gap 0.91 m outside 2.60..6.00 m; gap 0.24 m outside 2.60..6.00 m; gap 2.14 m outside 2.60..6.00 m
+corridor,303,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+lighting,101,B,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+lighting,101,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+lighting,202,B,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+lighting,202,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+lighting,303,B,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+lighting,303,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+lobby,101,A,field,no_bay,20 structures found but no usable pair: pair heading 68.3 deg > 10.0; pair heading 44.0 deg > 10.0; pair heading -59.4 deg > 10.0
+lobby,101,B,field,no_bay,20 structures found but no usable pair: pair heading 68.3 deg > 10.0; pair heading 44.0 deg > 10.0; pair heading -59.4 deg > 10.0
+lobby,101,D (ViT-S),field,no_bay,18 structures found but no usable pair: pair heading 68.3 deg > 10.0; pair heading 44.0 deg > 10.0; pair heading -61.2 deg > 10.0
+lobby,101,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+lobby,202,A,field,no_bay,20 structures found but no usable pair: pair heading -70.8 deg > 10.0; pair heading -54.9 deg > 10.0; pair heading 66.4 deg > 10.0
+lobby,202,B,field,no_bay,20 structures found but no usable pair: pair heading -70.8 deg > 10.0; pair heading -54.9 deg > 10.0; pair heading 66.4 deg > 10.0
+lobby,202,D (ViT-S),field,no_bay,19 structures found but no usable pair: pair heading -70.8 deg > 10.0; pair heading -57.5 deg > 10.0; pair heading 71.4 deg > 10.0
+lobby,202,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+lobby,303,A,field,no_bay,24 structures found but no usable pair: pair heading -88.6 deg > 10.0; pair heading 48.2 deg > 10.0; pair heading -59.4 deg > 10.0
+lobby,303,B,field,no_bay,24 structures found but no usable pair: pair heading -88.6 deg > 10.0; pair heading 48.2 deg > 10.0; pair heading -59.4 deg > 10.0
+lobby,303,D (ViT-S),field,no_bay,22 structures found but no usable pair: pair heading -88.6 deg > 10.0; pair heading 48.2 deg > 10.0; pair heading -62.5 deg > 10.0
+lobby,303,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+low_car,101,A,field,no_bay,3 structures found but no usable pair: pair heading -10.5 deg > 10.0; gap 19.51 m outside 2.60..6.00 m
+low_car,101,B,field,no_bay,3 structures found but no usable pair: pair heading -10.5 deg > 10.0; gap 19.51 m outside 2.60..6.00 m
+low_car,101,D (ViT-S),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+low_car,101,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+low_car,202,A,field,no_bay,3 structures found but no usable pair: gap 0.09 m outside 2.60..6.00 m; gap 19.40 m outside 2.60..6.00 m
+low_car,202,B,field,no_bay,3 structures found but no usable pair: gap 0.09 m outside 2.60..6.00 m; gap 19.40 m outside 2.60..6.00 m
+low_car,202,D (ViT-S),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+low_car,202,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+low_car,303,A,field,no_bay,4 structures found but no usable pair: gap 0.09 m outside 2.60..6.00 m; gap 16.45 m outside 2.60..6.00 m; pair heading -45.0 deg > 10.0
+low_car,303,B,field,no_bay,4 structures found but no usable pair: gap 0.09 m outside 2.60..6.00 m; gap 16.45 m outside 2.60..6.00 m; pair heading -45.0 deg > 10.0
+occlusion,101,A,field,no_bay,"gap found; interior blocked or unknown (free=0.999, unknown=0.000/0.100, occupied_group_cells=3/2)"
+occlusion,101,B,field,no_bay,"gap found; interior blocked or unknown (free=0.999, unknown=0.000/0.100, occupied_group_cells=3/2)"
+occlusion,101,D (ViT-S),field,no_bay,"gap found; interior blocked or unknown (free=0.999, unknown=0.000/0.100, occupied_group_cells=3/2)"
+occlusion,101,E,field,no_bay,4 structures found but no usable pair: pair heading -20.0 deg > 10.0; pair heading 84.3 deg > 10.0; gap 10.08 m outside 2.60..6.00 m
+occlusion,202,B,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+occlusion,202,D (ViT-S),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+occlusion,202,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+occlusion,303,B,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+occlusion,303,D (ViT-S),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+occlusion,303,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+reflective,101,B,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+reflective,101,D (ViT-S),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+reflective,101,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+reflective,202,A,field,no_bay,2 structures found but no usable pair: gap 12.22 m outside 2.60..6.00 m
+reflective,202,B,field,no_bay,2 structures found but no usable pair: gap 12.22 m outside 2.60..6.00 m
+reflective,202,D (ViT-S),field,no_bay,2 structures found but no usable pair: gap 11.78 m outside 2.60..6.00 m
+reflective,202,E,field,no_bay,2 structures found but no usable pair: gap 12.07 m outside 2.60..6.00 m
+reflective,303,B,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+reflective,303,D (ViT-S),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+reflective,303,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+tall,101,A,field,no_bay,5 structures found but no usable pair: pair heading -13.1 deg > 10.0; pair heading -20.4 deg > 10.0; gap 0.51 m outside 2.60..6.00 m
+tall,101,B,field,no_bay,5 structures found but no usable pair: pair heading -13.1 deg > 10.0; pair heading -20.4 deg > 10.0; gap 0.51 m outside 2.60..6.00 m
+tall,101,D (ViT-S),field,no_bay,5 structures found but no usable pair: pair heading -13.1 deg > 10.0; pair heading -20.4 deg > 10.0; pair heading -21.8 deg > 10.0
+tall,101,E,field,no_bay,5 structures found but no usable pair: pair heading -13.1 deg > 10.0; pair heading -18.6 deg > 10.0; gap 10.08 m outside 2.60..6.00 m
+tall,202,B,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+tall,202,D (ViT-S),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+tall,202,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+tall,303,B,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+tall,303,D (ViT-S),field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+tall,303,E,field,no_bay,waiting for calibrated camera confirmation of both LiDAR structures
+lobby,101,D (ViT-L),geometry,no_bay,18 structures found but no usable pair: pair heading 68.3 deg > 10.0; pair heading 44.0 deg > 10.0; pair heading -62.0 deg > 10.0
+lobby,202,D (ViT-L),geometry,no_bay,19 structures found but no usable pair: pair heading -70.8 deg > 10.0; pair heading -58.7 deg > 10.0; pair heading 70.0 deg > 10.0
+lobby,303,D (ViT-L),geometry,no_bay,22 structures found but no usable pair: pair heading -88.6 deg > 10.0; pair heading 48.2 deg > 10.0; pair heading -62.1 deg > 10.0
+occlusion,101,D (ViT-L),geometry,no_bay,"gap found; interior blocked or unknown (free=0.968, unknown=0.000/0.100, occupied_group_cells=84/2)"
+occlusion,202,D (ViT-L),geometry,no_bay,"gap found; interior blocked or unknown (free=0.968, unknown=0.000/0.100, occupied_group_cells=48/2)"
+reflective,202,D (ViT-L),geometry,no_bay,2 structures found but no usable pair: gap 11.88 m outside 2.60..6.00 m
+cones,303,E,geometry,no_bay,"gap found; interior blocked or unknown (free=0.679, unknown=0.313/0.100, occupied_group_cells=4/2)"
+corridor,303,D (ViT-S),geometry,no_bay,8 structures found but no usable pair: gap 0.91 m outside 2.60..6.00 m; gap 0.24 m outside 2.60..6.00 m; gap 2.14 m outside 2.60..6.00 m
+lobby,101,A,geometry,no_bay,20 structures found but no usable pair: pair heading 68.3 deg > 10.0; pair heading 44.0 deg > 10.0; pair heading -59.4 deg > 10.0
+lobby,101,B,geometry,no_bay,20 structures found but no usable pair: pair heading 68.3 deg > 10.0; pair heading 44.0 deg > 10.0; pair heading -59.4 deg > 10.0
+lobby,101,D (ViT-S),geometry,no_bay,18 structures found but no usable pair: pair heading 68.3 deg > 10.0; pair heading 44.0 deg > 10.0; pair heading -61.2 deg > 10.0
+lobby,202,A,geometry,no_bay,20 structures found but no usable pair: pair heading -70.8 deg > 10.0; pair heading -54.9 deg > 10.0; pair heading 66.4 deg > 10.0
+lobby,202,B,geometry,no_bay,20 structures found but no usable pair: pair heading -70.8 deg > 10.0; pair heading -54.9 deg > 10.0; pair heading 66.4 deg > 10.0
+lobby,202,D (ViT-S),geometry,no_bay,19 structures found but no usable pair: pair heading -70.8 deg > 10.0; pair heading -57.5 deg > 10.0; pair heading 71.4 deg > 10.0
+lobby,303,A,geometry,no_bay,24 structures found but no usable pair: pair heading -88.6 deg > 10.0; pair heading 48.2 deg > 10.0; pair heading -59.4 deg > 10.0
+lobby,303,B,geometry,no_bay,24 structures found but no usable pair: pair heading -88.6 deg > 10.0; pair heading 48.2 deg > 10.0; pair heading -59.4 deg > 10.0
+lobby,303,D (ViT-S),geometry,no_bay,22 structures found but no usable pair: pair heading -88.6 deg > 10.0; pair heading 48.2 deg > 10.0; pair heading -62.5 deg > 10.0
+low_car,101,A,geometry,no_bay,3 structures found but no usable pair: pair heading -10.5 deg > 10.0; gap 19.51 m outside 2.60..6.00 m
+low_car,101,B,geometry,no_bay,3 structures found but no usable pair: pair heading -10.5 deg > 10.0; gap 19.51 m outside 2.60..6.00 m
+low_car,202,A,geometry,no_bay,3 structures found but no usable pair: gap 0.09 m outside 2.60..6.00 m; gap 19.40 m outside 2.60..6.00 m
+low_car,202,B,geometry,no_bay,3 structures found but no usable pair: gap 0.09 m outside 2.60..6.00 m; gap 19.40 m outside 2.60..6.00 m
+low_car,303,A,geometry,no_bay,4 structures found but no usable pair: gap 0.09 m outside 2.60..6.00 m; gap 16.45 m outside 2.60..6.00 m; pair heading -45.0 deg > 10.0
+low_car,303,B,geometry,no_bay,4 structures found but no usable pair: gap 0.09 m outside 2.60..6.00 m; gap 16.45 m outside 2.60..6.00 m; pair heading -45.0 deg > 10.0
+occlusion,101,A,geometry,no_bay,"gap found; interior blocked or unknown (free=0.999, unknown=0.000/0.100, occupied_group_cells=3/2)"
+occlusion,101,B,geometry,no_bay,"gap found; interior blocked or unknown (free=0.999, unknown=0.000/0.100, occupied_group_cells=3/2)"
+occlusion,101,D (ViT-S),geometry,no_bay,"gap found; interior blocked or unknown (free=0.999, unknown=0.000/0.100, occupied_group_cells=3/2)"
+occlusion,101,E,geometry,no_bay,4 structures found but no usable pair: pair heading -20.0 deg > 10.0; pair heading 84.3 deg > 10.0; gap 10.08 m outside 2.60..6.00 m
+reflective,202,A,geometry,no_bay,2 structures found but no usable pair: gap 12.22 m outside 2.60..6.00 m
+reflective,202,B,geometry,no_bay,2 structures found but no usable pair: gap 12.22 m outside 2.60..6.00 m
+reflective,202,D (ViT-S),geometry,no_bay,2 structures found but no usable pair: gap 11.78 m outside 2.60..6.00 m
+reflective,202,E,geometry,no_bay,2 structures found but no usable pair: gap 12.07 m outside 2.60..6.00 m
+tall,101,A,geometry,no_bay,5 structures found but no usable pair: pair heading -13.1 deg > 10.0; pair heading -20.4 deg > 10.0; gap 0.51 m outside 2.60..6.00 m
+tall,101,B,geometry,no_bay,5 structures found but no usable pair: pair heading -13.1 deg > 10.0; pair heading -20.4 deg > 10.0; gap 0.51 m outside 2.60..6.00 m
+tall,101,D (ViT-S),geometry,no_bay,5 structures found but no usable pair: pair heading -13.1 deg > 10.0; pair heading -20.4 deg > 10.0; pair heading -21.8 deg > 10.0
+tall,101,E,geometry,no_bay,5 structures found but no usable pair: pair heading -13.1 deg > 10.0; pair heading -18.6 deg > 10.0; gap 10.08 m outside 2.60..6.00 m
