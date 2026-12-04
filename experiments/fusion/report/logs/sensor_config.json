@@ -1,0 +1,51 @@
+{
+  "camera_xyz_from_rear_axle_m": [
+    -0.09500000000000003,
+    0.275,
+    0.55
+  ],
+  "camera_extrinsics": "simulation assumption",
+  "horizontal_fov_deg": 65.0,
+  "intrinsics": [
+    [
+      200.91975387103875,
+      0.0,
+      127.5
+    ],
+    [
+      0.0,
+      200.91975387103875,
+      95.5
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "lidar_xyz_m": [
+    -0.09500000000000003,
+    0.0,
+    0.687
+  ],
+  "lidar_e_height_m": 0.3,
+  "scan_beams": 720,
+  "scan_range_max_m": 8,
+  "pitch_rad": 0.024382249650360784,
+  "scenarios": [
+    "tall",
+    "low_car",
+    "cones",
+    "corridor",
+    "lobby",
+    "reflective",
+    "lighting",
+    "occlusion"
+  ],
+  "seeds": [
+    101,
+    202,
+    303
+  ],
+  "frames": 9
+}

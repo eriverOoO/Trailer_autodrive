@@ -1,0 +1,121 @@
+scenario,seed,arm,status,moved,controller_completed,parking_success,collision,minimum_clearance_m,plan_seconds,reason
+cones,101,A,executed,1,1,0,1,0.0,0.8022003569640219,controller_completed
+cones,101,B,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+cones,101,C,unverified,,,,,,,missing offline run
+cones,101,D,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+cones,101,E,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+cones,202,A,executed,1,1,0,1,0.0,0.4234738990198821,controller_completed
+cones,202,B,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+cones,202,C,unverified,,,,,,,missing offline run
+cones,202,D,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+cones,202,E,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+cones,303,A,executed,1,1,0,1,0.0,0.6985847830073908,controller_completed
+cones,303,B,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+cones,303,C,unverified,,,,,,,missing offline run
+cones,303,D,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+cones,303,E,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+corridor,101,A,executed,1,1,0,0,0.2692148458582909,0.8063332398887724,controller_completed
+corridor,101,B,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+corridor,101,C,unverified,,,,,,,missing offline run
+corridor,101,D,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+corridor,101,E,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+corridor,202,A,executed,1,1,0,0,0.30210557904774415,0.4455401359591633,controller_completed
+corridor,202,B,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+corridor,202,C,unverified,,,,,,,missing offline run
+corridor,202,D,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+corridor,202,E,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+corridor,303,A,executed,1,1,0,0,0.2524238775001646,0.6875353379873559,controller_completed
+corridor,303,B,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+corridor,303,C,unverified,,,,,,,missing offline run
+corridor,303,D,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+corridor,303,E,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+lighting,101,A,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+lighting,101,B,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+lighting,101,C,unverified,,,,,,,missing offline run
+lighting,101,D,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+lighting,101,E,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+lighting,202,A,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+lighting,202,B,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+lighting,202,C,unverified,,,,,,,missing offline run
+lighting,202,D,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+lighting,202,E,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+lighting,303,A,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+lighting,303,B,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+lighting,303,C,unverified,,,,,,,missing offline run
+lighting,303,D,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+lighting,303,E,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+lobby,101,A,executed,1,1,0,0,0.2692148458582909,0.9676320139551535,controller_completed
+lobby,101,B,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+lobby,101,C,unverified,,,,,,,missing offline run
+lobby,101,D,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+lobby,101,E,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+lobby,202,A,executed,1,1,0,0,0.30210557904774415,0.4261879969853908,controller_completed
+lobby,202,B,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+lobby,202,C,unverified,,,,,,,missing offline run
+lobby,202,D,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+lobby,202,E,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+lobby,303,A,executed,1,1,0,0,0.2524238775001646,0.6630579059710726,controller_completed
+lobby,303,B,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+lobby,303,C,unverified,,,,,,,missing offline run
+lobby,303,D,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+lobby,303,E,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+low_car,101,A,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+low_car,101,B,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+low_car,101,C,unverified,,,,,,,missing offline run
+low_car,101,D,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+low_car,101,E,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+low_car,202,A,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+low_car,202,B,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+low_car,202,C,unverified,,,,,,,missing offline run
+low_car,202,D,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+low_car,202,E,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+low_car,303,A,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+low_car,303,B,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+low_car,303,C,unverified,,,,,,,missing offline run
+low_car,303,D,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+low_car,303,E,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+occlusion,101,A,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+occlusion,101,B,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+occlusion,101,C,unverified,,,,,,,missing offline run
+occlusion,101,D,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+occlusion,101,E,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+occlusion,202,A,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+occlusion,202,B,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+occlusion,202,C,unverified,,,,,,,missing offline run
+occlusion,202,D,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+occlusion,202,E,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+occlusion,303,A,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+occlusion,303,B,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+occlusion,303,C,unverified,,,,,,,missing offline run
+occlusion,303,D,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+occlusion,303,E,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+reflective,101,A,executed,1,1,0,0,0.2692148458582909,0.8512073049787432,controller_completed
+reflective,101,B,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+reflective,101,C,unverified,,,,,,,missing offline run
+reflective,101,D,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+reflective,101,E,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+reflective,202,A,executed,1,1,0,0,0.2586283684158567,3.63541535299737,controller_completed
+reflective,202,B,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+reflective,202,C,unverified,,,,,,,missing offline run
+reflective,202,D,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+reflective,202,E,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+reflective,303,A,executed,1,1,0,0,0.2556040016575495,0.7258249130100012,controller_completed
+reflective,303,B,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+reflective,303,C,unverified,,,,,,,missing offline run
+reflective,303,D,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+reflective,303,E,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+tall,101,A,executed,1,1,0,0,0.2692148458582909,0.8236965900287032,controller_completed
+tall,101,B,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+tall,101,C,unverified,,,,,,,missing offline run
+tall,101,D,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+tall,101,E,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+tall,202,A,executed,1,1,0,0,0.30210557904774415,0.4664452829165384,controller_completed
+tall,202,B,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+tall,202,C,unverified,,,,,,,missing offline run
+tall,202,D,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+tall,202,E,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+tall,303,A,executed,1,1,0,0,0.2524238775001646,0.7832130889873952,controller_completed
+tall,303,B,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+tall,303,C,unverified,,,,,,,missing offline run
+tall,303,D,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+tall,303,E,executed,0,0,0,0,0.7744522824612532,,no_stable_bay

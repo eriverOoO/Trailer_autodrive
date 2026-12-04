@@ -1,0 +1,46 @@
+scenario,seed,arm,status,moved,controller_completed,parking_success,collision,minimum_clearance_m,plan_seconds,reason
+cones,101,A,executed,1,1,0,1,0.0,0.8877730100648478,controller_completed
+cones,101,B,executed,1,1,0,1,0.0,0.9685763870365918,controller_completed
+cones,101,C,unverified,,,,,,,missing offline run
+cones,101,D,executed,1,0,0,1,0.0,1.0282666749553755,updated_map_path_guard
+cones,101,E,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+cones,202,A,executed,1,1,0,1,0.0,0.434382326900959,controller_completed
+cones,202,B,executed,1,1,0,1,0.0,0.4299976910697296,controller_completed
+cones,202,C,unverified,,,,,,,missing offline run
+cones,202,D,executed,1,1,0,1,0.0,0.43117668596096337,controller_completed
+cones,202,E,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+cones,303,A,executed,1,1,0,1,0.0,0.6831395560875535,controller_completed
+cones,303,B,executed,1,1,0,1,0.0,0.6912987800315022,controller_completed
+cones,303,C,unverified,,,,,,,missing offline run
+cones,303,D,executed,1,1,0,1,0.0,0.7329354120884091,controller_completed
+cones,303,E,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+low_car,101,A,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+low_car,101,B,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+low_car,101,C,unverified,,,,,,,missing offline run
+low_car,101,D,executed,0,0,0,0,0.77056884765625,,no_stable_bay
+low_car,101,E,executed,1,1,0,0,0.2729192294874384,0.8302043849835172,controller_completed
+low_car,202,A,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+low_car,202,B,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+low_car,202,C,unverified,,,,,,,missing offline run
+low_car,202,D,executed,0,0,0,0,0.7755208015441895,,no_stable_bay
+low_car,202,E,executed,1,1,0,0,0.30210557904774415,0.4360490849940106,controller_completed
+low_car,303,A,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+low_car,303,B,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+low_car,303,C,unverified,,,,,,,missing offline run
+low_car,303,D,executed,0,0,0,0,0.7744522824612532,,no_stable_bay
+low_car,303,E,executed,1,1,0,0,0.3154523850984957,3.139912178972736,controller_completed
+tall,101,A,executed,1,1,0,0,0.2692148458582909,0.909499186091125,controller_completed
+tall,101,B,executed,1,1,0,0,0.2692148458582909,0.9405205310322344,controller_completed
+tall,101,C,unverified,,,,,,,missing offline run
+tall,101,D,executed,0,0,0,0,0.77056884765625,,observed_grid_start_or_goal_unsafe
+tall,101,E,executed,1,1,0,0,0.2692148458582909,0.9604567990172654,controller_completed
+tall,202,A,executed,1,1,0,0,0.30210557904774415,0.43001567805185914,controller_completed
+tall,202,B,executed,1,1,0,0,0.30210557904774415,0.42692137393169105,controller_completed
+tall,202,C,unverified,,,,,,,missing offline run
+tall,202,D,executed,1,1,0,0,0.30210557904774415,0.4307039550039917,controller_completed
+tall,202,E,executed,1,1,0,0,0.30210557904774415,0.42457273590844125,controller_completed
+tall,303,A,executed,1,1,0,0,0.2524238775001646,0.6848205539863557,controller_completed
+tall,303,B,executed,1,1,0,0,0.2524238775001646,0.6711230159271508,controller_completed
+tall,303,C,unverified,,,,,,,missing offline run
+tall,303,D,executed,1,1,0,0,0.2524238775001646,0.677257934003137,controller_completed
+tall,303,E,executed,1,1,0,0,0.2524238775001646,0.7268867460079491,controller_completed
