@@ -257,4 +257,4 @@ def test_camera_aid_is_optional_and_reuses_live_slam():
     assert values['calibration_file'] == '/measured.json'
     assert values['start_stack'] == values['start_g6_driver'] == values['enable_actuation'] == 'false'
     assert core.primary_action('survey_camera')[0] == 'start_parking'
-    assert args(mode='survey_camera', calibration_file='')['calibration_file'] == ''
+    assert 'calibration_file' not in args(mode='survey_camera', calibration_file='')

@@ -7,7 +7,7 @@ import math
 import time
 
 import numpy as np
-from rcl_interfaces.msg import SetParametersResult
+from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from std_msgs.msg import Header, String
@@ -18,8 +18,10 @@ from geometry_msgs.msg import Point
 
 from .camera_association import CameraAssociationEvidence
 from .bootstrap import load
-from .two_structure_gap import PairConfig, PairObservation, observe_two_structure_gap
+from .two_structure_gap import (PairConfig, PairObservation, camera_confirms_pair,
+                                observe_two_structure_gap, recover_bay_rectangle, same_bay)
 load()
+from observed_stop import clear_pass_distance
 from tractor_parallel_parking_auto import AutoParking
 from tractor_parking_clearance import PLANNER_HARD_CLEARANCE_M
 from tractor_parking_perception import planning_grid
@@ -79,11 +81,19 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
 
     parking_goal_offsets = ((.4, 0.), *AutoParking.parking_goal_offsets)
     stop_timeout_reason = 'rig did not settle with fresh localization'
+    search_stages = ('SEARCH_FORWARD', 'FIRST_OBSTACLE_SEEN', 'GAP_SEEN', 'SECOND_OBSTACLE_SEEN')
 
     def __init__(self):
         self.test_motion_enabled = False
         super().__init__()
         self.staging_reference = None
+        self.field_auto = self.declare_parameter(
+            'field_auto', False, ParameterDescriptor(read_only=True)).value
+        self.field_bay = None
+        self.field_inset = None
+        self.field_observation = None
+        self.field_sweep = None
+        self.field_hold_since = None
         self.target_source = ('two observed LiDAR structures (+ camera unless LiDAR-only test); '
                               'inner edge on measured rear wall or configured depth')
         self.declare_parameter('manual_survey', False)
@@ -240,6 +250,36 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
     def send(self, velocity, steering):
         if not self.test_motion_enabled:
             velocity = steering = 0.0
+        if (getattr(self, 'field_auto', False) and velocity > 0 and self.stage in self.search_stages):
+            now = time.monotonic()
+            obs = getattr(self, 'last_gap_observation', None)
+            margin = max(velocity, abs(self.measured_speed))
+            # Cache only for the identical map/pose/command. No moving request is
+            # released when an observed obstacle or unknown enters the stop sweep.
+            scan = self.search_grid()
+            key = (scan.map_sequence, self.est.pose_stamp, margin, steering)
+            if self.field_sweep is None or self.field_sweep[0] != key:
+                from observed_stop import safe_stop_sweep
+                self.field_sweep = (key, safe_stop_sweep(scan, self.current, self.footprints,
+                                                        self.geometry, margin, steering)['safe'])
+            if not self.field_sweep[1]:
+                super().send(0., 0.)
+                self.transition('EMERGENCY_STOP', 'forward stop sweep blocked or unobserved')
+                return
+            remaining = None
+            if self.field_bay is not None and obs is not None and obs.target is not None and self.observation_hits >= 3:
+                remaining = clear_pass_distance(scan, self.current, self.road_pose[2],
+                                                self.footprints, obs.components)
+                if remaining == 0.:
+                    self.begin_stabilizing(self.current, now, 'measured rig reached a clear pass pose')
+                    return
+            if self.field_bay is not None and remaining is None:
+                self.field_hold_since = self.field_hold_since or now
+                if now-self.field_hold_since > 8.:
+                    self.transition('FAILED', 'confirmed bay lost; vehicle held for revalidation')
+                super().send(0., 0.)
+                return
+            self.field_hold_since = None
         super().send(velocity, steering)
 
     def detect_gap(self, road_pose, length, width):
@@ -256,24 +296,64 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
             return observation
         config = self.pair_config()
         minimum_goal_width = 0.
+        minimum_plan_length = None
         if self.footprints is not None:
-            config = replace(config, min_gap_length=max(config.min_gap_length,
-                                                      float(self.footprints.size[0])+.36))
+            rig_length = float(self.footprints.size[0])
+            plan_length = max(config.min_gap_length, rig_length+.36)
+            if self.field_auto:
+                config = replace(config, min_gap_length=rig_length)
+                minimum_plan_length = plan_length
+            else:
+                config = replace(config, min_gap_length=plan_length)
             minimum_goal_width = float(self.footprints.size[1])+.36
         try:
             evidence = self.evidence_in_map(message.header.frame_id)
         except (ValueError, TransformException) as exc:
             self.camera_reason = str(exc)
             evidence = []
+        grid = grid_from_message(message)
         observation = observe_two_structure_gap(
-            grid_from_message(message), road_pose, config,
+            grid, road_pose, config,
             camera_evidence=evidence, require_camera=self.get_parameter('require_camera').value,
-            minimum_goal_width=minimum_goal_width)
+            minimum_goal_width=minimum_goal_width, minimum_plan_length=minimum_plan_length)
+        if self.field_auto and minimum_plan_length is not None:
+            if (self.field_bay is not None and observation.target is not None
+                    and not same_bay(observation.target, self.field_bay.target,
+                                     center_limit=.25, length_limit=.45)):
+                observation.target = None
+                observation.reason = 'another bay observed; revalidating the locked pair'
+            stamp = (message.header.stamp.sec, message.header.stamp.nanosec)
+            observation = self.recover_field_bay(grid, observation, stamp, evidence,
+                                                  minimum_plan_length, minimum_goal_width)
+            self.field_observation = observation
         if self.get_parameter('require_camera').value and not self.camera_ready():
             observation.target = None
             observation.reason = 'camera unavailable: '+self.camera_reason
         self.publish_observation(observation, message.header)
         return observation
+
+    def recover_field_bay(self, grid, observation, stamp, evidence, min_length, min_width):
+        bay = recover_bay_rectangle(grid, self.field_bay, observation, min_length, min_width)
+        if bay is None:
+            self.field_inset = None
+            return observation
+        reference = self.field_bay
+        camera = bool(evidence) and camera_confirms_pair(reference.components, evidence,
+                                                        self.pair_config().camera_match_distance_m)
+        if self.get_parameter('require_camera').value and not camera:
+            self.field_inset = None
+            return observation
+        previous, count = self.field_inset or ((None, None), 0)
+        elapsed = ((stamp[0]-previous[0][0])*1e9+stamp[1]-previous[0][1]) if count else -1.
+        if 0. <= elapsed <= 2.5e9 and same_bay(previous[1], bay):
+            count = min(2, count+int(stamp > previous[0]))
+        else:
+            count = 1
+        self.field_inset = ((stamp, bay), count)
+        return replace(observation, target=bay if count == 2 else None, lidar_target=bay,
+                       first_obstacle=True, gap_seen=True, second_obstacle=True,
+                       components=reference.components, camera_confirmed=camera,
+                       free_fraction=1., reason='confirmed road-side pair; checking clear inset bay')
 
     def publish_observation(self, observation, header):
         target = observation.lidar_target
@@ -340,7 +420,10 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
             self.observation_hits = 0
             self.legacy_observation_stamps = []
             return False
-        return super().stable_observation(target)
+        stable = super().stable_observation(target)
+        if stable and self.field_auto and self.field_inset is None and self.field_observation is not None:
+            self.field_bay = self.field_observation
+        return stable
 
     def pair_stop_remaining(self, observation):
         if (observation is None or observation.target is None or self.observation_hits < 3
@@ -355,6 +438,12 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
         remaining = self.pair_stop_remaining(observation)
         if remaining is None:
             return math.inf, False
+        if self.field_auto:
+            remaining = clear_pass_distance(self.search_grid(), self.current, self.road_pose[2],
+                                            self.footprints, observation.components)
+            if remaining is None:
+                return math.inf, False
+            return road_forward+remaining, remaining == 0.
         stop_u = road_forward + remaining
         if remaining <= 0:
             return stop_u, True
@@ -522,10 +611,19 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
             response.message = 'Restart the test before starting another search'
         elif not self.streams_ready() or not self.camera_ready() or not self.stationary():
             response.message = 'Need current SLAM/IMU/scan/camera and a stationary rig for one second'
+        elif self.field_auto and (self.current is None or abs(wrap(
+                self.current[3]-self.current[2])) >= math.radians(5.)):
+            response.message = '자동 시험 시작 전 견인차와 트레일러를 일자로 정렬하세요'
         elif not self.get_parameter('require_camera').value and not self.lidar_only_motion():
             response.message = ('LiDAR-only diagnostics cannot start automatic motion; '
                                 'launch with allow_lidar_only_motion:=true for the LiDAR-only test stage')
         else:
+            if self.field_auto:
+                self.est.initial_pose = self.current[:3].copy()
+                self.field_bay = self.field_inset = self.field_observation = None
+                self.observation_window = []
+                self.observation_hits = 0
+                self.observation_stamp = None
             self.operation = 'automatic_search'
             self.test_motion_enabled = True
             self.auto = True
@@ -578,11 +676,18 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
         if self.stage in ('FAILED', 'EMERGENCY_STOP', 'PARKED'):
             return super().tick_checked()
         if self.test_motion_enabled:
+            if self.field_auto and not self.streams_ready():
+                self.send(0., 0.)
+                self.transition('EMERGENCY_STOP', 'live SLAM/map/scan/IMU stream lost; restart the test')
+                return
             if not self.camera_ready():
                 self.send(0., 0.)
                 self.transition('EMERGENCY_STOP', 'calibrated camera/scan stream lost')
                 return
             super().tick_checked()
+            if self.field_auto and self.state_lost_since is not None and self.stage not in (
+                    'FAILED', 'EMERGENCY_STOP', 'PARKED'):
+                self.transition('EMERGENCY_STOP', 'live vehicle state lost; restart the test')
             # The base tick returns before the stop handler when localization
             # is missing. That cannot keep a stopped test waiting indefinitely.
             if (self.stop_policy == 'legacy' and self.stage == 'STOP_AND_STABILIZE'

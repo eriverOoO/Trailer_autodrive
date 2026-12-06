@@ -2,7 +2,22 @@
 import math
 import numpy as np
 from tractor_trailer_model import transform,step,wrap
-from tractor_parking_clearance import path_metrics
+from tractor_parking_clearance import PLANNER_HARD_CLEARANCE_M, path_metrics
+
+
+def clear_pass_distance(grid, state, road_heading, footprints, components):
+    """Find a collision-checked stop beyond the far end of a two-car bay."""
+    along = np.array([math.cos(road_heading), math.sin(road_heading)])
+    far = max(float(np.max(points@along)) for points in components)
+    rear = min(float(np.min(polygon@along)) for polygon in footprints.world(state))
+    first = max(0., far+PLANNER_HARD_CLEARANCE_M-rear)
+    for extra in (0., .25, .50, .75, 1.):
+        distance = first+extra
+        candidate = state.copy()
+        candidate[:2] += distance*along
+        if grid.check(candidate, footprints):
+            return distance
+    return None
 
 def observed_interior(grid,target):
  # Same .18m interior sampling offset as observe_gap; require every sampled

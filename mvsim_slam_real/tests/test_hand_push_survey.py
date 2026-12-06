@@ -65,21 +65,140 @@ def test_stationary_result_can_be_published_as_json(node):
     assert 'true' in json.dumps(dict(stationary=stationary))
 
 
+def test_approach_hold_requires_stopped_vehicle_and_stable_guidance(node):
+    assert node.guide_approach(None, 0.) is None and not node.approach_hold
+    assert node.guide_approach(2., 1.) == 2.
+    assert node.guide_approach(None, 2.) is None and node.approach_hold
+    node.stationary = Mock(return_value=False)
+    assert node.guide_approach(1.5, 3.) is None
+    node.stationary.return_value = True
+    assert node.guide_approach(1.5, 4.) is None
+    assert node.guide_approach(None, 4.5) is None
+    assert node.guide_approach(1.5, 5.) is None
+    assert node.guide_approach(1.5, 6.) == 1.5 and not node.approach_hold
+
+
+def test_startup_wait_is_quiet_and_sensor_stop_stays_latched(node):
+    pose = (np.zeros(3), np.zeros(4))
+    node.fresh_pose = Mock(side_effect=[ValueError('map 수신 대기/끊김'), pose,
+                                      ValueError('SLAM 위치 급변'), pose])
+    node.stationary = Mock(return_value=True)
+    node.observe = Mock()
+    node.emit = Mock()
+    packets = []
+    for _ in range(4):
+        node.tick()
+        packets.append(node.emit.call_args_list[-2].args[1])
+    assert [packet['state'] for packet in packets] == ['waiting', 'searching', 'stop', 'stop']
+    assert [packet['stop_requested'] for packet in packets] == [False, False, True, True]
+    assert packets[-1]['reason'] == packets[-2]['reason']
+
+
 def test_stop_threshold_needs_three_distinct_stable_maps(node):
     node.map = measured_map(); node.road = np.zeros(3)
     node.observe(); node.observe()
     assert len(node.targets) == 1
-    assert node.stop_distance(np.array([10.,0.,0.])) is None
+    assert node.stop_distance(np.array([10., 0., 0., 0.])) is None
     for second in (2,3):
         node.map.header.stamp.sec = second
         node.observe()
     assert len(node.targets) == 3
-    assert node.stop_distance(np.array([7.,0.,0.])) > 0
-    assert node.stop_distance(np.array([10.,0.,0.])) < 0
+    distance = node.stop_distance(np.array([7., 0., 0., 0.]))
+    assert 0.5 < distance < 1.0
+    assert node.stop_distance(np.array([10., 0., 0., 0.])) == 0.
+    grid = node.planning_snapshot()
+    original_check = grid.check
+    grid.check = lambda state, footprints: (
+        not 7. < state[0] < 7.+distance+.1 and original_check(state, footprints))
+    assert node.stop_distance(np.array([7., 0., 0., 0.])) == pytest.approx(distance+.25)
     # Lost/rejected target cannot retain previous confirmation counts.
     node.map.data = [0]*(360*260)
     node.observe()
     assert len(node.targets) == 0
+
+
+@pytest.mark.parametrize('clears', [True, False])
+def test_confirmed_bay_rechecks_small_occupied_group(node, clears):
+    node.map = measured_map()
+    node.road = np.zeros(3)
+    for second in (1, 2, 3):
+        node.map.header.stamp.sec = second
+        node.observe()
+    assert len(node.targets) == 3
+
+    clear = np.asarray(node.map.data).reshape(260, 360)
+    blocked = clear.copy()
+    blocked[130:132, 165:171] = 100
+    node.map.data = blocked.ravel().tolist()
+    node.map.header.stamp.sec = 4
+    node.observe()
+    node.observe()
+    assert len(node.interior_recheck_stamps) == 1 and len(node.targets) == 3
+    assert node.stop_distance(np.array([10., 0., 0., 0.])) is None
+    node.fresh_pose = lambda: (np.zeros(3), np.zeros(4))
+    node.stationary = lambda: True
+    node.pool.submit = Mock(return_value=Mock())
+    result = node.request_plan(Trigger.Request(), Trigger.Response())
+    assert not result.success and '재확인 중' in result.message
+    node.pool.submit.assert_not_called()
+
+    node.map.header.stamp.sec = 5
+    node.observe()
+    assert len(node.interior_recheck_stamps) == 2 and len(node.targets) == 3
+    if clears:
+        node.map.data = clear.ravel().tolist()
+    node.map.header.stamp.sec = 6
+    node.observe()
+    assert not node.interior_recheck_stamps
+    if clears:
+        assert len(node.targets) == 3
+        assert node.stop_distance(np.array([10., 0., 0., 0.])) == 0.
+        assert node.request_plan(Trigger.Request(), Trigger.Response()).success
+    else:
+        assert not node.targets and node.stop_distance(np.zeros(4)) is None
+
+
+def test_confirmed_bay_can_inset_road_edge_on_fresh_maps(node):
+    node.map = measured_map()
+    node.road = np.zeros(3)
+    for second in (1, 2, 3):
+        node.map.header.stamp.sec = second
+        node.observe()
+    original = node.observation.target
+    original_distance = node.stop_distance(np.zeros(4))
+    assert original_distance is not None
+    data = np.array(node.map.data).reshape(260, 360)
+    data[121, 165:171] = 100
+    node.map.data = data.ravel().tolist()
+    node.map.header.stamp.sec = 4
+    node.observe()
+    node.observe()
+    assert node.observation.target is None and node.space_rechecking()
+    assert len(node.inset_observations) == 1
+    assert node.stop_distance(np.zeros(4)) is None
+
+    node.map.header.stamp.sec = 5
+    node.observe()
+    inset = node.observation.target
+    assert inset is not None and not node.space_rechecking()
+    assert inset.length == pytest.approx(original.length)
+    assert .91 <= inset.width < original.width
+    left = np.array([-np.sin(original.heading), np.cos(original.heading)])
+    assert inset.center @ left+inset.width/2 == pytest.approx(original.center @ left+original.width/2)
+    assert node.stop_distance(np.zeros(4)) == pytest.approx(original_distance)
+
+    node.fresh_pose = lambda: (np.zeros(3), np.zeros(4))
+    node.stationary = lambda: True
+    node.pool.submit = Mock(return_value=Mock())
+    assert node.request_plan(Trigger.Request(), Trigger.Response()).success
+    assert node.pool.submit.call_args.args[1].occupied[121, 165:171].all()
+
+    data[120:136, 206:226] = 0
+    node.map.data = data.ravel().tolist()
+    node.map.header.stamp.sec = 6
+    node.observe()
+    assert node.observation.target is None and node.reference_pair is None
+    assert node.stop_distance(np.zeros(4)) is None
 
 
 def test_narrow_bay_behind_recessed_clusters_is_visible_without_plan(node):
@@ -100,7 +219,7 @@ def test_narrow_bay_behind_recessed_clusters_is_visible_without_plan(node):
     assert observation['narrow'] and observation['lidar_pair_seen'] and not observation['valid']
     assert observation['length'] == pytest.approx(2.3, abs=.03)
     assert observation['bay_polygon']
-    assert not node.targets and node.stop_distance(np.array([10., 0., 0.])) is None
+    assert not node.targets and node.stop_distance(np.array([10., 0., 0., 0.])) is None
     node.fresh_pose = lambda: (np.zeros(3), np.zeros(4))
     node.stationary = lambda: True
     result = node.request_plan(Trigger.Request(), Trigger.Response())
@@ -152,9 +271,9 @@ def test_calibrated_camera_confirms_both_wide_pair_ends_even_with_recessed_clust
     assert observation['valid'] and observation['camera_confirmed'] and observation['camera_stream_ready']
     assert observation['length'] == pytest.approx(3.3, abs=.04)
     assert len(node.targets) == 3
-    assert node.stop_distance(np.array([0., 0., 0.])) > 0
+    assert node.stop_distance(np.array([0., 0., 0., 0.])) > 0
     send(3, [], calibrated=False)
-    assert node.stop_distance(np.array([0., 0., 0.])) is None
+    assert node.stop_distance(np.array([0., 0., 0., 0.])) is None
     node.observe()
     assert node.observation.target is None and not node.targets
 

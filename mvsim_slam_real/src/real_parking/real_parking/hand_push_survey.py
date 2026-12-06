@@ -1,7 +1,7 @@
 """Hand-push observations and conditional plans; no control publisher."""
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-import copy
+from dataclasses import replace
 import json
 import math
 from pathlib import Path
@@ -26,10 +26,13 @@ import yaml
 
 from real_vehicle_bridge.geometry import VehicleGeometry
 from .camera_association import CameraAssociationEvidence
-from .two_structure_gap import PairConfig, PairObservation, observe_two_structure_gap
+from .two_structure_gap import (PairConfig, PairObservation, camera_confirms_pair,
+                                observe_two_structure_gap, recover_bay_rectangle, same_bay)
 from .nodes import grid_from_message
 from .bootstrap import install_b
 from .two_structure_test import block_behind_bay, sample_points
+from tractor_parking_clearance import PLANNER_HARD_CLEARANCE_M, footprint_clearances
+from tractor_parking_perception import planning_grid
 from tractor_trailer_model import Footprints, wrap
 
 
@@ -65,11 +68,6 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
         self.minimum_plan_length = max(config['min_gap_length'], rig_length+.36)
         config['min_gap_length'] = rig_length
         self.config = PairConfig(**config)
-        g = self.vehicle.values
-        # Whole-rig diagonal is a deliberately generous distance from the LiDAR.
-        # This is a survey cue, not a measured trailer-rear position.
-        self.pass_margin = math.hypot(g['tractor_length']+g['connection_length']+g['trailer_length'],
-                                      max(g['tractor_width'], g['trailer_width']))+.18
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, self)
         self.init_camera_evidence(self.tf)
@@ -99,9 +97,19 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
         self.last_detect = 0.
         self.map_key = None
         self.targets = []
+        self.interior_recheck_stamps = []
+        self.reference_pair = None
+        self.inset_observations = []
         self.observation = PairObservation(reason='waiting for live LiDAR SLAM')
+        self.observation_grid = None
+        self.staging_map_key = None
+        self.staging_rear_boundary = None
+        self.staging_grid = None
         self.stop_reason = None
         self.armed = False
+        self.approach_announced = False
+        self.approach_hold = False
+        self.approach_ready_since = None
         self.stage, self.failure = 'WAIT_FOR_SLAM', ''
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.future = None
@@ -168,8 +176,69 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
         return bool(np.max(np.linalg.norm(poses[:, :2]-poses[0, :2], axis=1)) < .025
                     and np.max(np.abs(wrap(poses[:, 2]-poses[0, 2]))) < math.radians(2))
 
-    def observe(self):
-        m = self.map
+    def update_confirmation(self, obs, key):
+        target = obs.target
+        stamps = self.interior_recheck_stamps
+        if stamps and not 0 <= key-stamps[0] <= 2_500_000_000:
+            self.targets.clear()
+            stamps.clear()
+        if target is not None:
+            stamps.clear()
+            if key != self.map_key:
+                if not all(same_bay(target, old) for old in self.targets):
+                    self.targets.clear()
+                self.targets = (self.targets+[target])[-3:]
+        elif (obs.interior_recheck and len(self.targets) == 3
+              and same_bay(obs.lidar_target, self.targets[-1], center_limit=.25, length_limit=.45)):
+            # Boundary cells can shift the measured box. Keep the previous confirmation
+            # for up to two distinct maps while withholding any pass/plan decision.
+            if not stamps or key != stamps[-1]:
+                stamps.append(key)
+            if len(stamps) > 2:
+                self.targets.clear()
+                stamps.clear()
+        else:
+            self.targets.clear()
+            stamps.clear()
+        self.map_key = key
+        if len(self.targets) < 3:
+            self.reference_pair = None
+        elif target is not None:
+            self.reference_pair = obs
+
+    def inset_observation(self, obs, grid, key, evidence):
+        reference = self.reference_pair
+        inset = recover_bay_rectangle(grid, reference, obs, self.minimum_plan_length,
+                                      float(self.footprints.size[1])+.36)
+        if inset is None:
+            return None
+        bay = reference.target
+        camera = bool(evidence) and camera_confirms_pair(
+            reference.components, evidence, self.config.camera_match_distance_m)
+        if self.require_camera and not camera:
+            return None
+        if self.inset_observations:
+            previous_key, previous = self.inset_observations[-1]
+            if not (0 <= key-previous_key <= 2_500_000_000 and same_bay(inset, previous)):
+                self.inset_observations.clear()
+        if not self.inset_observations or key != self.inset_observations[-1][0]:
+            self.inset_observations = (self.inset_observations+[(key, inset)])[-2:]
+        confirmed = len(self.inset_observations) == 2
+        label = '빈 영역으로 줄인 주차 칸' if inset is not bay else '기존 주차 칸의 빈 영역'
+        self.interior_recheck_stamps.clear()
+        self.map_key = key
+        return replace(obs, target=inset if confirmed else None, lidar_target=inset,
+                       components=reference.components, free_fraction=1., camera_confirmed=camera,
+                       gap_seen=True, first_obstacle=True, second_obstacle=True,
+                       rear_wall=reference.rear_wall, rear_depth_m=reference.rear_depth_m,
+                       reason=label+(' 확인' if confirmed else ' 재확인 중'))
+
+    def space_rechecking(self):
+        return bool(self.interior_recheck_stamps or len(self.inset_observations) == 1)
+
+    def observe(self, m=None):
+        if m is None:
+            m = self.map
         camera_ready = self.use_camera and self.camera_stream_ready()
         evidence = []
         if camera_ready:
@@ -178,32 +247,32 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
             except (ValueError, TransformException) as exc:
                 self.camera_reason = str(exc)
                 camera_ready = False
-        self.observation = observe_two_structure_gap(grid_from_message(m), self.road, self.config,
+        grid = grid_from_message(m)
+        obs = observe_two_structure_gap(grid, self.road, self.config,
             require_camera=self.require_camera, camera_evidence=evidence,
             minimum_goal_width=float(self.footprints.size[1])+.36,
             minimum_plan_length=self.minimum_plan_length)
         if self.require_camera and not camera_ready:
-            self.observation.target = None
-            self.observation.reason = 'camera unavailable: '+self.camera_reason
-        target = self.observation.target
+            obs.target = None
+            obs.interior_recheck = False
+            obs.reason = 'camera unavailable: '+self.camera_reason
         key = stamp_ns(m.header.stamp)
-        if target is None:
-            self.targets.clear()
-        elif key != self.map_key:
-            if any(np.linalg.norm(target.center-old.center) >= .15 or
-                   abs(wrap(target.heading-old.heading)) >= math.radians(2) or
-                   abs(target.length-old.length) >= .20 or abs(target.width-old.width) >= .15
-                   for old in self.targets):
-                self.targets.clear()
-            self.targets = (self.targets+[target])[-3:]
-        self.map_key = key
-        obs = self.observation
+        inset = self.inset_observation(obs, grid, key, evidence)
+        if inset is None:
+            self.inset_observations.clear()
+            self.update_confirmation(obs, key)
+        else:
+            obs = inset
+        self.observation = obs
+        self.observation_grid = grid
         target = obs.lidar_target
         self.emit('observation', dict(stamp_ns=self.get_clock().now().nanoseconds,
             map_stamp_ns=key, frame_id=m.header.frame_id, mode='manual', survey_only=True,
             valid=obs.target is not None, lidar_pair_seen=target is not None, narrow=obs.narrow,
             camera_confirmed=obs.camera_confirmed, require_camera=self.require_camera,
             use_camera=self.use_camera, lidar_only_motion=False,
+            interior_rechecking=self.space_rechecking(),
+            inset_bay=bool(self.inset_observations and target is not self.reference_pair.target),
             camera_stream_ready=camera_ready, reason=obs.reason, free_fraction=obs.free_fraction,
             center=target.center.tolist() if target else None, heading=target.heading if target else None,
             length=target.length if target else None, width=target.width if target else self.config.slot_width,
@@ -213,13 +282,35 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
             structure_points=[sample_points(p) for p in obs.components],
             wall_points=[sample_points(p) for p in obs.walls]))
 
-    def stop_distance(self, pose):
-        if (self.observation.target is None or len(self.targets) < 3 or len(self.observation.components) != 2
-                or not self.camera_ready()):
+    def confirmed_bay(self):
+        return (self.observation.target is not None and len(self.targets) == 3
+                and len(self.observation.components) == 2 and self.camera_ready())
+
+    def planning_snapshot(self):
+        target = self.observation.target
+        rear = self.reference_pair.target if self.inset_observations else target
+        if self.map_key != self.staging_map_key or rear is not self.staging_rear_boundary:
+            grid = self.observation_grid
+            blocked = block_behind_bay(grid.data, grid.resolution, grid.origin, rear)
+            self.staging_grid = planning_grid(blocked, grid.resolution, grid.origin, simulation_clearance=True)
+            self.staging_map_key = self.map_key
+            self.staging_rear_boundary = rear
+        return self.staging_grid
+
+    def parking_goals(self, grid, target):
+        along = np.array([math.cos(target.heading), math.sin(target.heading)])
+        goals = [self.footprints.goal(target.center-shift*along, target.heading) for shift in (.4, 0., .2, .6)]
+        return [g for g in goals if target.contains(self.footprints.world(g)) and grid.check(g, self.footprints)]
+
+    def stop_distance(self, state):
+        """Distance to a clear start pose beyond the far boundary, with the rig straight."""
+        if not self.confirmed_bay():
             return None
-        along = np.array([math.cos(self.road[2]), math.sin(self.road[2])])
-        far = max(float(np.max((p-self.road[:2])@along)) for p in self.observation.components)
-        return far+self.pass_margin-float((pose[:2]-self.road[:2])@along)
+        grid = self.planning_snapshot()
+        if not self.parking_goals(grid, self.observation.target):
+            return None
+        from observed_stop import clear_pass_distance
+        return clear_pass_distance(grid, state, self.road[2], self.footprints, self.observation.components)
 
     def reject_motion(self, request, response):
         response.message = '이 모드는 손밀기 관찰·참고 경로 계획 전용입니다. 자동 주행은 꺼져 있습니다.'
@@ -244,21 +335,20 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
                 raise ValueError('약 1초간 멈춰야 참고 경로를 계획합니다')
             if self.road is None:
                 raise ValueError('탐색 기준 위치 대기')
-            self.observe()
+            m = self.map
+            self.observe(m)
             if self.require_camera and self.observation.reason.startswith('camera unavailable:'):
                 raise ValueError('보정된 카메라–LiDAR 대응 대기 · '+self.camera_reason)
             if self.observation.narrow:
                 raise ValueError(f'좁은 주차공간 후보 · 참고 경로에는 길이 {self.minimum_plan_length:.2f} m 이상 필요')
+            if self.space_rechecking():
+                raise ValueError('공간 내부 점유 재확인 중 · 최신 지도에서 확인되면 참고 경로를 계획합니다')
             if self.observation.target is None or len(self.targets) < 3:
                 raise ValueError('새 지도 3장에서 안정적으로 확인한 공간이 필요합니다')
             if self.future is not None:
                 raise ValueError('이미 경로 계획 중입니다')
-            snapshot = copy.deepcopy(self.map)
-            grid = grid_from_message(snapshot)
+            grid = self.planning_snapshot()
             target = self.observation.target
-            blocked = snapshot
-            blocked.data = block_behind_bay(grid.data, grid.resolution, grid.origin, target).ravel().astype(int).tolist()
-            grid = grid_from_message(blocked)
             self.plan_start, self.plan_invalid, self.plan_attempted = start.copy(), False, True
             self.future = self.pool.submit(self.plan, grid, target, start)
             self.stage, self.failure = 'PLAN_PREVIEW', ''
@@ -269,10 +359,7 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
 
     def plan(self, grid, target, start):
         module = install_b()
-        from tractor_parking_clearance import footprint_clearances, PLANNER_HARD_CLEARANCE_M
-        along = np.array([math.cos(target.heading), math.sin(target.heading)])
-        goals = [self.footprints.goal(target.center-shift*along, target.heading) for shift in (.4, 0., .2, .6)]
-        goals = [g for g in goals if target.contains(self.footprints.world(g)) and grid.check(g, self.footprints)]
+        goals = self.parking_goals(grid, target)
         if not goals:
             raise RuntimeError('관측 지도에서 차체 전체가 들어갈 목표 자세가 없습니다')
         # One bounded attempt; failures remain visible, never relax occupied/unknown cells.
@@ -284,8 +371,27 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
             raise RuntimeError('참고 경로의 전체 차체 충돌 여유 검증 실패')
         return result
 
+    def guide_approach(self, remaining, now):
+        """After giving a push cue, require a stationary check before restoring it."""
+        if remaining is None:
+            self.approach_hold = self.approach_announced
+            self.approach_ready_since = None
+            return None
+        if self.approach_hold:
+            if not self.stationary():
+                self.approach_ready_since = None
+                return None
+            if self.approach_ready_since is None:
+                self.approach_ready_since = now
+            if now-self.approach_ready_since < 1.:
+                return None
+            self.approach_hold = False
+            self.approach_ready_since = None
+        self.approach_announced = True
+        return remaining
+
     def tick(self):
-        ready, reason, sensor, assumed = False, '', None, None
+        ready, reason, remaining = False, '', None
         try:
             sensor, assumed = self.fresh_pose()
             ready = True
@@ -297,22 +403,24 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
             if time.monotonic()-self.last_detect >= .5:
                 self.observe()
                 self.last_detect = time.monotonic()
-            if self.stop_reason is None:
-                remaining = self.stop_distance(sensor)
-                if remaining is not None and remaining <= 0:
-                    self.stop_reason = '라이다 공간 확인 · 보수적 통과 위치 도달 (관절각 미측정)'
+            remaining = self.stop_distance(assumed)
+            if self.stop_reason is None and remaining == 0.:
+                self.stop_reason = '라이다 공간 확인 · 통과 위치 도달 (트레일러 직선 가정)'
             if self.plan_start is not None and (np.linalg.norm(assumed[:2]-self.plan_start[:2]) > .05
                     or abs(wrap(assumed[2]-self.plan_start[2])) > math.radians(3)):
                 self.invalidate_plan()
                 self.failure = '계획 시작 위치에서 이동 · 참고 경로 무효'
             if (self.stop_reason and '통과 위치' in self.stop_reason and self.stationary()
-                    and not self.plan_attempted):
+                    and remaining == 0. and not self.plan_attempted):
                 self.request_plan(Trigger.Request(), Trigger.Response())
         except (ValueError, RuntimeError, TransformException) as exc:
             ready, reason = False, str(exc)
             self.invalidate_plan()
             if self.armed:
                 self.stop_reason = self.stop_reason or reason+' · 멈추고 확인하세요'
+            elif reason != '출발 위치에서 약 1초간 멈춰 주세요':
+                self.samples.clear()
+                self.pose_key = self.previous_pose = None
         if self.future is not None and self.future.done():
             future, self.future = self.future, None
             try:
@@ -329,16 +437,24 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
                 self.stage = 'PREVIEW_READY'
             except Exception as exc:
                 self.stage, self.failure = 'PREVIEW_FAILED', str(exc)
-        remaining = self.stop_distance(sensor) if ready and sensor is not None else None
-        state = ('stop' if self.stop_reason else 'waiting' if not ready else
+        remaining = self.guide_approach(remaining, time.monotonic()) if ready and not self.stop_reason else None
+        state = ('stop' if self.stop_reason else 'waiting' if not self.armed or not ready or self.approach_hold else
                  'approaching' if remaining is not None else 'confirming' if self.targets else 'searching')
-        text = self.stop_reason or reason or ('공간 확인 · 보수적 통과 위치까지 천천히 미세요' if remaining is not None else
+        text = self.stop_reason or (
+               '출발 대기 · 차를 멈추고 SLAM 준비를 기다리세요' if not self.armed else
+               '일시 정지 · 주차 칸이나 통과 위치를 다시 확인하는 중' if self.approach_hold else
+               '공간 확인 · 차체 여유가 있는 통과 위치까지 천천히 미세요' if remaining is not None else
                '보정된 카메라–LiDAR 대응 대기' if not self.camera_ready() else
+               '확정 공간 내부 점유 재확인 중' if self.space_rechecking() else
+               '공간 확인 · 차체 여유가 있는 통과 위치를 확인할 때까지 멈추세요' if self.confirmed_bay() else
                '좁은 주차공간 후보 발견 · 탐색 계속' if self.observation.narrow else
                f'공간 탐색 중 · 확인 {len(self.targets)}/3장 · ' +
                ('LiDAR · 카메라 보조' if self.use_camera else 'LiDAR 탐지'))
         self.emit('guidance', dict(stamp_ns=self.get_clock().now().nanoseconds, state=state,
             reason=text, stop_requested=bool(self.stop_reason), stationary=ready and self.stationary(),
+            armed=self.armed,
+            preview_state=self.stage if self.plan_attempted else None, preview_failure=self.failure,
+            pass_stop=bool(self.stop_reason and '통과 위치' in self.stop_reason),
             distance_remaining_m=max(0., remaining) if remaining is not None else None, survey_only=True))
         self.emit('status', dict(state=self.stage if self.plan_attempted else '손밀기 탐색' if ready else '준비 대기',
             failure=self.failure or reason, survey_only=True, localization_ready=ready,

@@ -27,6 +27,8 @@ MODES = {
                     {'require_camera': 'true', 'execute_parking': 'false'}),
     'camera_full': ('5. LiDAR+카메라 · 자동 탐색 → 실제 주차',
                     {'require_camera': 'true', 'execute_parking': 'true'}),
+    'lidar_field_auto': ('6. LiDAR + IMU · 자동 전진 → 실제 주차',
+                         {'require_camera': 'false', 'field_auto': 'true', 'execute_parking': 'true'}),
 }
 MODE_BY_LABEL = {label: mode for mode, (label, _) in MODES.items()}
 
@@ -55,10 +57,18 @@ def placement_guide(mode, height=None):
         return ('[IMU 없이 손밀기]\n현재 실행 중인 LiDAR·SLAM을 사용합니다.\n'+sensors+
                 '출발 위치에서 약 1초간 멈추면 탐색 기준을 잡습니다.\n'
                 '빨간 밀기 중지 + 반복음이 나오면 멈추세요. 실제 제동은 하지 않습니다.\n'
-                '관절각 미측정: 정지 안내에는 전체 차체 크기의 보수적인 통과 여유를 사용합니다.\n'
+                '트레일러를 일자로 맞추고 미세요. 트레일러 뒤쪽이 지나고 차체 공간이 확보되는 지점을 안내합니다.\n'
                 '정지 확인 후 트레일러 직선 가정으로 참고 경로를 계획합니다.\n'
                 '실제 트레일러가 꺾여 있으면 계획의 시작 자세와 다릅니다. 모터 구동은 꺼져 있습니다.\n'
                 '낮은 차량이 LiDAR 스캔 높이에 잡히는지도 확인하세요.')
+    if mode == 'lidar_field_auto':
+        return ('[LiDAR + 두 IMU · 자동 주차]\n'
+                '두 정지 차량은 진행 방향 왼쪽에 평행하게 놓으세요.\n'
+                '견인차 바퀴와 트레일러를 일자로 두고 차에서 떨어지세요.\n'
+                '테스트 실행 후 센서를 확인하고 [자동 주차 시험 시작]을 누르세요.\n'
+                '저속 전진 → 공간 확인 → 자동 정지 → 경로 계획 → 주차 실행\n'
+                '실차 출력 허용을 끄면 Arduino 명령 없이 ROS 상태와 출력을 확인할 수 있습니다.\n'
+                '비상정지 후에는 테스트를 종료하고 다시 실행하세요.')
     if height is None:
         tall = '· 높이: LiDAR 스캔 높이보다 높아야 함 (vehicle_geometry.yaml의 lidar_mounting_offset z)'
     else:
@@ -90,16 +100,65 @@ def placement_guide(mode, height=None):
     return '\n'.join(lines)
 
 
-def manual_guidance_status(packet, receipt_age=0., stamp_age=0.):
+def guidance_link_lost(packet, receipt_age, stamp_age):
+    return bool(packet and packet.get('state') != 'inactive'
+                and (packet.get('armed', True) or packet.get('stop_requested'))
+                and (not -.03 <= stamp_age <= 1. or receipt_age > 1.))
+
+
+def field_auto_status(packet, motors):
+    stages = {'WAIT_FOR_LOCALIZATION': 'SLAM과 두 IMU 확인 중',
+              'WAIT_FOR_START_COMMAND': '차량 정지 · 자동 주차 시험 시작 대기',
+              'CALIBRATE_TRAILER': '트레일러 위치 확인 중',
+              'SEARCH_FORWARD': '저속 직진 · 주차 공간 탐색',
+              'FIRST_OBSTACLE_SEEN': '저속 직진 · 첫 번째 차량 확인',
+              'GAP_SEEN': '저속 직진 · 주차 칸 후보 확인',
+              'SECOND_OBSTACLE_SEEN': '저속 직진 · 통과 정지 위치 확인',
+              'STOP_AND_STABILIZE': '자동 정지 · 차가 멈췄는지 확인 중',
+              'DETECT_TARGET': '정지 유지 · 주차 칸 재확인',
+              'PLAN': '정지 유지 · 주차 궤적 계획 중',
+              'REPLAN': '정지 유지 · 주차 궤적 재계획 중',
+              'READY': '경로 확인 완료 · 최신 지도 검사 중',
+              'EXECUTE': '자동 주차 경로 추종 중',
+              'PARKED': '주차 완료 · 차량 정지',
+              'EMERGENCY_STOP': '비상정지 · 테스트 재시작 필요',
+              'FAILED': '시험 실패 · 차량 정지'}
+    stage = (packet or {}).get('state')
+    text = stages.get(stage, '자동 주차 노드 대기')
+    if stage in ('FAILED', 'EMERGENCY_STOP'):
+        reason = explain(packet.get('failure'))[0]
+        return text+('\n'+reason if reason else ''), '#b03a2e'
+    if packet and packet.get('field_hold'):
+        text = '차량 정지 · 확정 칸 또는 정지 위치 재확인 중'
+    if not motors:
+        text = '모터 출력 꺼짐 · '+text
+    color = '#8c5900' if packet and packet.get('field_hold') else '#1e6b50' if stage == 'PARKED' else '#245579'
+    return text, color
+
+
+def manual_guidance_status(packet, receipt_age=0., stamp_age=0., link_fault=False):
     """Turn current operator advice into a banner; a lost active stream requests stop."""
+    link_lost = guidance_link_lost(packet, receipt_age, stamp_age)
+    if link_fault or link_lost:
+        stopped = packet and packet.get('stationary') and not link_lost
+        return '밀기 중지 · 탐색 안내 연결 끊김\n멈춘 뒤 센서 확인 · 테스트를 다시 시작하세요', '#b03a2e', not stopped
     if not packet or packet.get('state') == 'inactive':
         return '손밀기 안내 · 탐색 노드 대기', '#34495e', False
-    if not -.03 <= stamp_age <= 1. or receipt_age > 1.:
-        return '밀기 중지 · 탐색 안내 연결 끊김\n멈춘 뒤 센서·탐색 노드를 확인하세요', '#b03a2e', True
     reason = packet.get('reason', '')
     if packet.get('stop_requested'):
         if packet.get('stationary'):
             if packet.get('survey_only'):
+                if 'pass_stop' in packet:
+                    stage = packet.get('preview_state')
+                    if stage == 'PREVIEW_READY':
+                        return '정지 확인 · 참고 경로 생성 완료', '#1e6b50', False
+                    if stage == 'PREVIEW_FAILED':
+                        return '정지 유지 · 참고 경로 계획 실패\n'+packet.get('preview_failure', ''), '#8c5900', False
+                    if stage == 'PLAN_PREVIEW':
+                        return '정지 확인 · 참고 경로 계획 중', '#245579', False
+                    if packet['pass_stop']:
+                        return '정지 확인 · 통과 위치와 주차공간 재확인 중', '#8c5900', False
+                    return '정지 유지\n'+reason, '#b03a2e', False
                 return '정지 확인 · 그대로 유지하세요\n트레일러 직선 가정으로 참고 경로 계획 · 모터 구동 꺼짐', '#1e6b50', False
             return '정지 확인 · 그대로 유지하세요\n주차하려면 손을 떼고 주변에서 떨어진 뒤 [주차 시작]', '#1e6b50', False
         return '밀기 중지 · 지금 멈추세요\n'+reason, '#b03a2e', True
@@ -135,6 +194,8 @@ def primary_action(mode):
     """Only offer the start service appropriate for the selected survey mode."""
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}')
+    if mode == 'lidar_field_auto':
+        return 'start_search', '자동 주차 시험 시작'
     if MODES[mode][1].get('survey_only') == 'true':
         return 'start_parking', '정지 후 참고 경로 계획'
     if MODES[mode][1].get('manual_survey') == 'true':
@@ -260,6 +321,9 @@ EXPLANATIONS = [
     (r'localization/map stream stale', '위치추정·지도·스캔 중 하나가 끊겼습니다', '/scan, /map, /parking/state 발행 주기를 확인하세요.'),
     (r'gap revalidation timed out', '정지 후 30초 안에 공간을 다시 확인하지 못했습니다',
      '정지 위치에서 공간이 가려지거나 카메라 시야를 벗어났는지 확인하세요.'),
+    (r'forward stop sweep blocked or unobserved', '전진 정지 구간에 장애물이나 미관측 공간이 있습니다', ''),
+    (r'confirmed bay lost; vehicle held for revalidation', '확정했던 주차 칸을 다시 확인하지 못했습니다', ''),
+    (r'live (SLAM/map/scan/IMU stream|vehicle state) lost', 'LiDAR·SLAM 또는 IMU 위치 정보가 끊겨 정지했습니다', ''),
     (r'rig did not settle with fresh localization', '최신 위치 정보에서 정지를 확인하지 못했습니다',
      '차량이 움직이는지와 위치추정·지도·스캔 발행 주기를 확인하세요.'),
     (r'no bay-contained goal has a safe reverse entry|no bay-contained goal has an observed-safe staging pose|no observed-safe staging pose for any goal candidate',

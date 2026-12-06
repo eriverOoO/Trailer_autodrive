@@ -46,6 +46,15 @@ def test_fixed_motion_pwm(velocity):
     assert c.convert(velocity,0.,.1)==(0,expected,expected)
     assert c.convert(0.,0.,.1)==(0,0,0)
 
+def test_field_profile_uses_measured_duty_and_asymmetric_steering_steps():
+    limit = math.radians(12.2)
+    c = Conversion(AdapterConfig(.55, limit, math.radians(20.), .10, .10,
+                                 drive_pwm=35, left_steering_full_scale=math.radians(14.2)))
+    assert c.convert(.10, .10*math.tan(limit)/.55, 1.) == (-6, 35, 35)
+    assert c.convert(0., 0., .1) == (-6, 0, 0)
+    assert c.convert(-.10, .10*math.tan(limit)/.55, 2.) == (7, -35, -35)
+
+
 @pytest.mark.parametrize('sign', [-1., 1.])
 @pytest.mark.parametrize('velocity', [-.08, .08])
 def test_25_degree_steering_steps(sign, velocity):

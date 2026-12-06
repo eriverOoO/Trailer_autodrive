@@ -8,9 +8,10 @@ from launch_ros.actions import Node
 from ament_index_python.packages import get_package_share_directory
 
 def enabled(context,name):return LaunchConfiguration(name).perform(context).lower() in ['true','1','yes']
-def launch_nodes(context, parking_executable='auto_parking', parking_parameters=()):
+def launch_nodes(context, parking_executable='auto_parking', parking_parameters=(),
+                 geometry_override=None, controller_parameters=()):
     share=Path(get_package_share_directory('mvsim_slam_real_bringup'));c=share/'config';dev=enabled(context,'development_mode');act=enabled(context,'enable_actuation')
-    geometry=LaunchConfiguration('geometry_file').perform(context);g=yaml.safe_load(Path(geometry).read_text())
+    geometry=geometry_override or LaunchConfiguration('geometry_file').perform(context);g=yaml.safe_load(Path(geometry).read_text())
     controller=yaml.safe_load((c/'controller.yaml').read_text())['control_adapter']['ros__parameters']
     if act and dev:raise RuntimeError('enable_actuation requires development_mode=false')
     if act and not (controller['motor_scale_confirmed'] and controller['polarity_confirmed'] and g.get('geometry_confirmed',False) and g['initial_alignment_confirmed'] and g['trailer_bias_confirmed']):raise RuntimeError('Actuation requires measured geometry, confirmed motor scale/polarity, initial alignment and bias in YAML')
@@ -26,7 +27,7 @@ def launch_nodes(context, parking_executable='auto_parking', parking_parameters=
     fusion=enabled(context,'enable_imu_fusion')
     if fusion and not enabled(context,'enable_tractor_imu'):raise RuntimeError('Optional Cartographer IMU fusion requires tractor IMU and gravity-inclusive soa1 format')
     output=Path(LaunchConfiguration('output_directory').perform(context));output.mkdir(parents=True,exist_ok=True)
-    nodes=[LogInfo(msg=f'Development mode={dev}; actuation={act}; absent sensors remain unavailable'),SetEnvironmentVariable('ROS_LOG_DIR',str(output/'ros')),SetEnvironmentVariable('PYTHONNOUSERSITE','1'),Node(package='real_vehicle_bridge',executable='sensor_tf',parameters=[{'geometry_file':geometry}],output='screen'),Node(package='real_vehicle_bridge',executable='state_estimator',parameters=[{'geometry_file':geometry}],output='screen'),Node(package='real_vehicle_bridge',executable='control_adapter',parameters=[str(c/'controller.yaml'),{'geometry_file':geometry,'enable_actuation':act}],output='screen')]
+    nodes=[LogInfo(msg=f'Development mode={dev}; actuation={act}; absent sensors remain unavailable'),SetEnvironmentVariable('ROS_LOG_DIR',str(output/'ros')),SetEnvironmentVariable('PYTHONNOUSERSITE','1'),Node(package='real_vehicle_bridge',executable='sensor_tf',parameters=[{'geometry_file':geometry}],output='screen'),Node(package='real_vehicle_bridge',executable='state_estimator',parameters=[{'geometry_file':geometry}],output='screen'),Node(package='real_vehicle_bridge',executable='control_adapter',parameters=[str(c/'controller.yaml'),{'geometry_file':geometry,'enable_actuation':act},*controller_parameters],output='screen')]
     if enabled(context,'enable_lidar'):
         nodes.append(Node(package='real_vehicle_bridge',executable='lidar_gateway',parameters=[str(c/'lidar.yaml')],output='screen'))
         if driver=='rplidar':nodes.append(Node(package='real_vehicle_bridge',executable='rplidar_source',parameters=[str(c/'lidar.yaml'),{'port':ports['lidar_port'],'enable_device':not dev}],output='screen'))

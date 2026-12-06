@@ -86,3 +86,40 @@ def test_manual_banner_does_not_tell_operator_to_push_without_active_node():
     searching = dict(state='searching', reason='공간 탐색 중')
     assert not core.manual_guidance_status(searching)[2]
     assert core.manual_guidance_status(searching, receipt_age=2.)[2]
+
+
+def test_survey_banner_distinguishes_location_stop_and_completed_plan():
+    packet = dict(state='stop', stop_requested=True, stationary=True, survey_only=True,
+                  pass_stop=False, reason='SLAM 위치 급변', preview_state=None)
+    text, _, alarm = core.manual_guidance_status(packet)
+    assert 'SLAM 위치 급변' in text and '경로 계획' not in text and not alarm
+    packet.update(pass_stop=True, preview_state='PLAN_PREVIEW')
+    assert '계획 중' in core.manual_guidance_status(packet)[0]
+    packet['preview_state'] = 'PREVIEW_READY'
+    assert '경로 생성 완료' in core.manual_guidance_status(packet)[0]
+
+
+def test_unarmed_survey_waits_and_recovered_link_keeps_stop_banner():
+    startup = dict(state='waiting', armed=False, reason='출발 대기')
+    assert core.manual_guidance_status(startup, receipt_age=2.)[0] == '출발 대기'
+    assert not core.guidance_link_lost(startup, 2., 2.)
+    active = dict(state='approaching', armed=True, reason='천천히 미세요')
+    assert core.guidance_link_lost(active, 2., 2.)
+    text, _, alarm = core.manual_guidance_status(active, link_fault=True)
+    assert '밀기 중지' in text and alarm
+    active['stationary'] = True
+    text, _, alarm = core.manual_guidance_status(active, link_fault=True)
+    assert '테스트를 다시 시작' in text and not alarm
+
+
+def test_field_auto_mode_and_status_use_automatic_search_and_motion():
+    settings = dict(core.DEFAULT_SETTINGS, mode='lidar_field_auto', lidar_port='/dev/g6',
+                    tractor_imu_port='/dev/tractor', trailer_imu_port='/dev/trailer',
+                    arduino_port='/dev/arduino', enable_actuation=True)
+    args = dict(arg.split(':=', 1) for arg in core.launch_arguments(settings))
+    assert core.primary_action(settings['mode'])[0] == 'start_search'
+    assert args['field_auto'] == args['execute_parking'] == args['enable_actuation'] == 'true'
+    assert args['require_camera'] == 'false'
+    assert '모터 출력 꺼짐' in core.field_auto_status({'state': 'EXECUTE'}, False)[0]
+    assert '차량 정지' in core.field_auto_status({'state': 'GAP_SEEN', 'field_hold': True}, True)[0]
+    assert '주차 완료' in core.field_auto_status({'state': 'PARKED'}, True)[0]

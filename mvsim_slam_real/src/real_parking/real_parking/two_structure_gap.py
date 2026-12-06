@@ -4,7 +4,7 @@ A measured wall behind the gap (e.g. structures standing against a building wall
 sets the bay's inner edge; without one the configured depth is used.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
@@ -76,7 +76,16 @@ class PairObservation(GapObservation):
     walls: tuple = ()                  # long occupied runs (walls) in the left window
     structures: int = 0                # structure candidates found
     narrow: bool = False
+    interior_recheck: bool = False
     rejected_pairs: tuple = ()         # (gap_length_m or None, reason) of pairs not used
+
+
+def same_bay(first, second, *, center_limit=.15, length_limit=.20):
+    from tractor_trailer_model import wrap
+    return (np.linalg.norm(first.center-second.center) < center_limit
+            and abs(wrap(first.heading-second.heading)) < math.radians(2)
+            and abs(first.length-second.length) < length_limit
+            and abs(first.width-second.width) < .15)
 
 
 def camera_confirms_pair(components, evidence, distance=.20):
@@ -140,6 +149,67 @@ def observed_interior(grid, target, margin, max_unknown_fraction=0.0, max_speck_
         largest = int(sizes[labels[rows[occupied]-r0, cols[occupied]-c0]].max())
     ok = largest <= max_speck_cells and unknown <= max_unknown_fraction
     return bool(ok), float(np.mean(free)), unknown, largest
+
+
+def inset_free_bay(grid, target, minimum_length, minimum_width):
+    """Keep an observed bay's free rectangle or move one edge inward."""
+    indices = grid.world_to_cell(target.polygon())
+    lo, hi = indices.min(axis=0)-1, indices.max(axis=0)+2
+    if np.any(lo < 0) or hi[0] > grid.width or hi[1] > grid.height:
+        return None
+    cells = np.argwhere(grid.blocked[lo[1]:hi[1], lo[0]:hi[0]])
+    points = grid.cell_to_world(cells[:, ::-1]+lo)
+    local = transform(points-target.center, [0, 0], -target.heading)
+    size = np.array([target.length, target.width])
+    angle = target.heading-grid.origin[2]
+    pad = grid.resolution/2*(abs(math.cos(angle))+abs(math.sin(angle)))
+    blocked = local[np.all(np.abs(local) <= size/2+pad, axis=1)]
+    if not len(blocked):
+        return target
+    minimum = (minimum_length, minimum_width)
+    # Preserve room for the longitudinal maneuver when a lateral trim is possible.
+    for axis in (1, 0):
+        cuts = (blocked[:, axis].max()+size[axis]/2+pad,
+                size[axis]/2-blocked[:, axis].min()+pad)
+        for side in sorted(range(2), key=cuts.__getitem__):
+            cut = grid.resolution*(math.floor(cuts[side]/grid.resolution)+1)
+            if size[axis]-cut < minimum[axis]:
+                continue
+            reduced = size.copy()
+            reduced[axis] -= cut
+            shift = np.zeros(2)
+            shift[axis] = cut/2 if side == 0 else -cut/2
+            return replace(target, center=transform([shift], target.center, target.heading)[0],
+                           length=reduced[0], width=reduced[1])
+    return None
+
+
+def pair_still_observed(grid, components):
+    """Require fresh occupied support near each of the saved boundary clusters."""
+    if len(components) != 2:
+        return False
+    offsets = np.array([(x, y) for x in (-1, 0, 1) for y in (-1, 0, 1)])
+    for points in components:
+        cells = grid.world_to_cell(points)[:, None, :]+offsets
+        x, y = cells[..., 0], cells[..., 1]
+        inside = (x >= 0) & (x < grid.width) & (y >= 0) & (y < grid.height)
+        occupied = np.zeros(inside.shape, dtype=bool)
+        occupied[inside] = grid.occupied[y[inside], x[inside]]
+        if np.count_nonzero(occupied.any(axis=1)) < max(3, math.ceil(len(points)/2)):
+            return False
+    return True
+
+
+def recover_bay_rectangle(grid, reference, observation, minimum_length, minimum_width):
+    if reference is None or observation.target is not None or observation.narrow:
+        return None
+    bay = reference.target
+    if (observation.lidar_target is not None
+            and not same_bay(observation.lidar_target, bay, center_limit=.25, length_limit=.45)):
+        return None
+    if not pair_still_observed(grid, reference.components):
+        return None
+    return inset_free_bay(grid, bay, minimum_length, minimum_width)
 
 
 def split_wall(local, points, config, resolution):
@@ -359,7 +429,13 @@ def observe_two_structure_gap(grid, road_pose, config=PairConfig(), *,
                 lidar_target=target, components=(first, second), free_fraction=fraction,
                 camera_confirmed=camera, rear_wall=depth is not None, rear_depth_m=depth,
                 walls=tuple(walls), structures=len(components),
-                reason=reason, narrow=narrow)
+                reason=reason, narrow=narrow,
+                # Give an established survey candidate time to recover from a small return.
+                # This flag never makes an occupied candidate eligible for planning.
+                interior_recheck=(survey and blob is not None and speck_cells < blob
+                                  and blob*grid.resolution**2 <= .03+1e-8
+                                  and not dense_specks and unknown <= config.max_unknown_fraction
+                                  and not below_plan_length and (camera or not require_camera)))
             if observation.target is not None:
                 valid.append(observation)
             elif narrow:
