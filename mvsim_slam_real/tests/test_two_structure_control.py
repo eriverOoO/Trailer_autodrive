@@ -104,6 +104,42 @@ def test_field_auto_drives_only_with_a_clear_sweep_and_stops_for_confirmed_bay(n
     assert node.cmd.publish.call_args.args[0].linear.x == 0.
 
 
+@pytest.mark.parametrize('average_steering', [False, True])
+def test_native_tracking_rollout_matches_midpoint_model(node, average_steering):
+    from native import steering_rollout
+
+    geometry = node.geometry
+    initial = np.array([2., -1., 3.14, 2.99])
+    distances = [.030, .015, -.040, -.010]
+    changes = [.012, .006, .016, .004]
+    controls = [0, 0, 1, 1]
+    commands = np.array([[.15, -.09], [-.12, .13]])
+    initial_steering = .09
+
+    def derivative(state, curvature):
+        tractor, trailer = state[2:]
+        articulation = tractor-trailer
+        return np.stack([np.cos(tractor), np.sin(tractor), curvature,
+                         (np.sin(articulation)-geometry.hitch_offset*curvature*
+                          np.cos(articulation))/geometry.trailer_length])
+
+    state = np.tile(initial[:, None], (1, commands.shape[1]))
+    steering = np.full(commands.shape[1], initial_steering)
+    expected = []
+    for distance, change, index in zip(distances, changes, controls):
+        applied = np.clip(commands[index], steering-change, steering+change)
+        angle = (steering+applied)/2 if average_steering else applied
+        curvature = np.tan(angle)/geometry.wheelbase
+        midpoint = state+distance/2*derivative(state, curvature)
+        state = state+distance*derivative(midpoint, curvature)
+        expected.append(state.T)
+        steering = applied
+
+    actual = steering_rollout(initial, distances, changes, controls, commands, geometry,
+                              initial_steering, average_steering=average_steering)
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-13)
+
+
 def test_field_tracking_refines_a_join_and_follows_quantized_steering(node):
     from real_parking.field_tracking import FieldController, refine_field_path
     from real_vehicle_bridge.adapter import AdapterConfig, Conversion

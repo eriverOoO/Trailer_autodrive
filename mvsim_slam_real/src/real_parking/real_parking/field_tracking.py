@@ -10,22 +10,10 @@ from tractor_trailer_hybrid_astar import Path
 from tractor_trailer_model import wrap
 
 
-def spatial_derivative(states, curvature, geometry):
-    """4D bicycle/trailer model parameterized by signed travel distance."""
-    tractor, trailer = states[2:]
-    hinge = tractor-trailer
-    return np.stack((np.cos(tractor), np.sin(tractor), curvature,
-                     (np.sin(hinge)-geometry.hitch_offset*curvature*np.cos(hinge))
-                     / geometry.trailer_length))
-
-
-def advance(states, distance, curvature, geometry):
-    heading_at_midpoint = states+distance/2*spatial_derivative(states, curvature, geometry)
-    return states+distance*spatial_derivative(heading_at_midpoint, curvature, geometry)
-
-
 def refine_field_path(path, geometry, speed, rate, initial_steering):
     """Regenerate the reference from its exact start under the field steering slew."""
+    from native import steering_rollout
+
     arc = np.r_[0., np.linalg.norm(np.diff(path.states[:, :2], axis=0), axis=1).cumsum()]
     incoming = np.asarray(path.gears[1:], dtype=int)
     if len(incoming) == 0 or arc[-1] <= 1e-6:
@@ -50,18 +38,15 @@ def refine_field_path(path, geometry, speed, rate, initial_steering):
     refs = np.column_stack([np.interp(samples, arc, column) for column in unwrapped.T])
     nominal = np.asarray(nominal)
     gears = np.asarray(gears, dtype=int)
+    lengths = np.asarray(lengths)
+    controls = np.asarray(controls, dtype=np.int32)
+    distances = lengths*gears
+    steering_changes = rate*lengths/speed
     initial = unwrapped[0]
 
     def rollout(commands):
-        state = np.broadcast_to(initial[:, None], (4, commands.shape[1]))
-        steering = np.full(commands.shape[1], initial_steering)
-        states = []
-        for length, gear, index in zip(lengths, gears, controls):
-            change = rate*length/speed
-            steering = np.clip(commands[index], steering-change, steering+change)
-            state = advance(state, length*gear, np.tan(steering)/geometry.wheelbase, geometry)
-            states.append(state)
-        return np.stack(states).transpose(0, 2, 1)
+        return steering_rollout(initial, distances, steering_changes, controls, commands,
+                                geometry, initial_steering, average_steering=False)
 
     def errors(commands):
         diff = rollout(commands)-refs[:, None, :]
@@ -135,6 +120,8 @@ class FieldController(Controller):
         return gear*self.speed, delta, False
 
     def predicted_steering(self, state, end, gear):
+        from native import steering_rollout
+
         # Predict 0.84 m with three integration samples per control interval.
         points = np.minimum(self.arc+.035*np.arange(1, 25), self.cumulative[end])
         distances = np.diff(np.r_[self.arc, points])
@@ -142,25 +129,25 @@ class FieldController(Controller):
             distances[0] = .01
         references, feeds = zip(*(self.reference(value, end) for value in points))
         desired = np.asarray(feeds[::3])
+        steps = np.arange(len(distances), dtype=np.int32)
+        moving = distances > 1e-9
+        # Sample each control interval and the last moving point at the end of a gear.
+        sampled = (steps%3 == 2) | ~np.r_[moving[1:], False]
+        references = np.asarray(references)[moving & sampled]
+        sampled = sampled[moving]
+        controls = steps[moving]//3
+        distances = distances[moving]
+        steering_changes = self.rate*distances/self.speed
+        signed_distances = gear*distances
 
         def errors(commands):
-            steering = np.full(commands.shape[1], self.last_delta)
-            predicted = np.broadcast_to(state[:, None], (4, commands.shape[1]))
-            errors_by_step = []
-            for i, (distance, reference) in enumerate(zip(distances, references)):
-                if distance <= 1e-9:
-                    continue
-                change = self.rate*distance/self.speed
-                applied = np.clip(commands[i//3], steering-change, steering+change)
-                curvature = np.tan((steering+applied)/2)/self.geometry.wheelbase
-                predicted = advance(predicted, gear*distance, curvature, self.geometry)
-                steering = applied
-                if i%3 == 2 or i == len(distances)-1 or distances[i+1] <= 1e-9:
-                    diff = predicted-reference[:, None]
-                    diff[2:] = wrap(diff[2:])
-                    errors_by_step.append(diff*np.array([3., 6., 2., 4.])[:, None])
-            errors_by_step.append((commands-desired[:, None])*.13)
-            return np.concatenate(errors_by_step)
+            predicted = steering_rollout(state, signed_distances, steering_changes, controls,
+                                         commands, self.geometry, self.last_delta,
+                                         average_steering=True)
+            diff = predicted[sampled]-references[:, None, :]
+            diff[..., 2:] = wrap(diff[..., 2:])
+            weighted = (diff*[3., 6., 2., 4.]).transpose(0, 2, 1).reshape(-1, commands.shape[1])
+            return np.concatenate((weighted, (commands-desired[:, None])*.13))
 
         limit = self.geometry.max_steer
         steering = np.clip(desired, -limit, limit)
