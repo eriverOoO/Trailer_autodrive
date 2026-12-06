@@ -1,7 +1,9 @@
 """Separate two-structure test; automatic search is started by a service command."""
 
 import importlib.util
+import math
 from pathlib import Path
+import yaml
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -24,10 +26,17 @@ def nodes(context):
     base = base_launch()
     value = lambda name: LaunchConfiguration(name).perform(context)
     survey = base.enabled(context, 'survey_only')
+    field_auto = base.enabled(context, 'field_auto')
     require_camera = (not survey if value('require_camera') == 'auto'
                       else base.enabled(context, 'require_camera'))
     if survey and base.enabled(context, 'enable_actuation'):
         raise RuntimeError('survey_only cannot enable actuation')
+    if field_auto and (survey or base.enabled(context, 'manual_survey') or not base.enabled(context, 'start_stack')
+                       or not all(base.enabled(context, name) for name in
+                                  ('enable_tractor_imu', 'enable_trailer_imu', 'enable_lidar', 'enable_slam'))):
+        raise RuntimeError('field_auto requires the full LiDAR/SLAM and dual-IMU automatic stack')
+    if field_auto and base.enabled(context, 'enable_actuation'):
+        raise RuntimeError('field_auto is a dry run and cannot enable actuation')
     if base.enabled(context, 'enable_vision'):
         raise RuntimeError('Use this test camera_path/image_topic, not the legacy enable_vision launch')
     camera_aid = survey and base.enabled(context, 'survey_camera_aid')
@@ -72,9 +81,32 @@ def nodes(context):
         parameters.append({'execute_parking': ParameterValue(LaunchConfiguration('execute_parking'), value_type=bool)})
     if value('search_steer_limit_deg'):
         parameters.append({'search_steer_limit_deg': float(value('search_steer_limit_deg'))})
+    geometry_override = None
+    controller_parameters = []
+    command_remappings = []
+    if field_auto:
+        # Dec 4 field measurements: lowest measured duty (both directions), and
+        # the smaller of the two mechanical steering limits for the planner.
+        geometry = yaml.safe_load(Path(value('geometry_file')).read_text())
+        geometry.update(forward_velocity=.10, reverse_velocity=.10,
+                        maximum_steering_angle=min(geometry['maximum_steering_angle'], math.radians(12.2)),
+                        steering_rate_limit=min(geometry['steering_rate_limit'], math.radians(20.)))
+        path = Path(value('output_directory'))/'field_vehicle_geometry.yaml'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(yaml.safe_dump(geometry))
+        geometry_override = str(path)
+        controller_parameters = [{'drive_pwm': 35, 'left_steering_full_scale_deg': 14.2}]
+        command_remappings = [('/parking/request_cmd_vel', '/parking/field_test/request_cmd_vel'),
+                              ('/topic_control_signal', '/parking/field_test/blocked_motor_output')]
+        parameters.append({'field_auto': True, 'execute_parking': True, 'detection_only': False,
+                           'search_speed': .10, 'parking_speed_factor': 2., 'parking_stop_policy': 'legacy',
+                           'search_stop_on_unknown': True, 'beam_gap_filling': False,
+                           'pair_bay_unknown_as_free': False, 'search_steer_limit_deg': 0.})
     if base.enabled(context, 'start_stack'):
         actions = base.launch_nodes(context, parking_executable='two_structure_parking_test',
-                                    parking_parameters=parameters)
+                                    parking_parameters=parameters, geometry_override=geometry_override,
+                                    controller_parameters=controller_parameters,
+                                    command_remappings=command_remappings)
     else:
         share = Path(get_package_share_directory('mvsim_slam_real_bringup'))
         actions = [Node(package='real_parking', executable='two_structure_parking_test',
@@ -122,6 +154,7 @@ def generate_launch_description():
     arguments += [DeclareLaunchArgument(name, default_value=default) for name, default in {
         'test_params_file': str(share/'config/two_structure_test.yaml'),
         'survey_only': 'false',  # Existing live /map, /scan, camera; no IMU or control stack.
+        'field_auto': 'false',
         'survey_camera_aid': 'false',
         'slot_width': '',  # Empty retains the YAML depth; optional launch override in metres.
         'execute_parking': '',  # Empty retains the controller YAML setting.

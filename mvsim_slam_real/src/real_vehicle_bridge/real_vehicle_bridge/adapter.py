@@ -15,12 +15,14 @@ from .common import spin,publish_json
 class AdapterConfig:
     wheelbase:float;max_steer:float;rate:float;forward:float;reverse:float
     scale:float=1000.;steering_sign:float=-1.;left_sign:float=1.;right_sign:float=1.;max_pwm:int=255
+    drive_pwm:int=50
+    left_steering_full_scale:float=0.
 
 class Conversion:
     def __init__(self,config):self.c=config;self.delta=0.
     def steering_command(self):
-        # Uniform steps: configured 25 degrees / 7 = 3.571428... degrees each.
-        return max(-7,min(7,int(round(self.c.steering_sign*self.delta/self.c.max_steer*7))))
+        full_scale = (self.c.left_steering_full_scale or self.c.max_steer) if self.delta > 0 else self.c.max_steer
+        return max(-7,min(7,int(round(self.c.steering_sign*self.delta/full_scale*7))))
     def convert(self,v,w,dt):
         c=self.c
         if not all(math.isfinite(x) for x in [v,w,dt]) or dt<=0:raise ValueError('nonfinite control')
@@ -31,7 +33,7 @@ class Conversion:
         delta=math.atan(c.wheelbase*w/v)
         delta=max(-c.max_steer,min(c.max_steer,delta));delta=max(self.delta-c.rate*dt,min(self.delta+c.rate*dt,delta));self.delta=delta
         # Fixed motor duty for any motion request; steering still uses v and w.
-        pwm=50 if v>0 else -50
+        pwm=c.drive_pwm if v>0 else -c.drive_pwm
         return self.steering_command(),int(c.left_sign*pwm),int(c.right_sign*pwm)
 
 class ControlAdapter(Node):
@@ -39,8 +41,14 @@ class ControlAdapter(Node):
         super().__init__('control_adapter',**kwargs)
         defaults={'geometry_file':'','enable_actuation':False,'motor_scale_pwm_per_m_s':1000.,'motor_scale_confirmed':False,'polarity_confirmed':False,'steering_sign':-1.,'left_motor_sign':1.,'right_motor_sign':1.,'command_timeout':.25,'state_timeout':.25,'require_tractor_imu':True,'max_pwm':255}
         for k,v in defaults.items():self.declare_parameter(k,v)
+        drive_pwm = self.declare_parameter('drive_pwm', 50).value
+        left_full_scale = self.declare_parameter('left_steering_full_scale_deg', 0.).value
         self.g=VehicleGeometry(self.get_parameter('geometry_file').value);g=self.g.values
         self.c=AdapterConfig(g['tractor_wheelbase'],g['maximum_steering_angle'],g['steering_rate_limit'],g['forward_velocity'],g['reverse_velocity'],self.get_parameter('motor_scale_pwm_per_m_s').value,self.get_parameter('steering_sign').value,self.get_parameter('left_motor_sign').value,self.get_parameter('right_motor_sign').value,self.get_parameter('max_pwm').value)
+        self.c.drive_pwm = drive_pwm
+        self.c.left_steering_full_scale = math.radians(left_full_scale)
+        if not 1 <= drive_pwm <= self.c.max_pwm or not 0. <= left_full_scale < 90.:
+            raise ValueError('invalid drive PWM or left steering full scale')
         if not math.isfinite(self.c.scale) or self.c.scale<=0 or not 50<=self.c.max_pwm<=255 or any(s not in [-1.,1.] for s in [self.c.steering_sign,self.c.left_sign,self.c.right_sign]):raise ValueError('invalid adapter scaling/sign/range')
         self.converter=Conversion(self.c);self.command=None;self.last_cmd=0.;self.last_state=0.;self.valid=False;self.imu_wall=0.;self.estop=False;self.terminal=False;self.previous=time.monotonic()
         self.pub=self.create_publisher(MotionCommand,'/topic_control_signal',1);self.preview=self.create_publisher(MotionCommand,'/parking/motion_preview',1);self.status=self.create_publisher(String,'/parking/adapter_status',10)

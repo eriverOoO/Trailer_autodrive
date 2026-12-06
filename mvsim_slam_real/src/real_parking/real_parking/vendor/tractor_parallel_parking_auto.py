@@ -395,6 +395,14 @@ class AutoParking(Node):
     def staging_road_coordinate(self,normal):
         return float(self.road_pose[:2]@normal)
 
+    def execution_path(self,path):
+        return path
+
+    def make_controller(self,path):
+        return Controller(path,self.geometry,
+                          speed_factor=float(self.get_parameter("parking_speed_factor").value),
+                          completion_hinge_deg=float(self.get_parameter("completion_hinge_deg").value))
+
     def staging_distances(self,grid,goal,normal):
         if self.stop_policy=='observed_safe':
             from observed_stop import observed_staging_distance
@@ -651,6 +659,7 @@ class AutoParking(Node):
             if self.future is not None and self.future.done():
                 try:
                     self.path,self.execution_grid,filled,self.goal,self.goal_shift,self.goal_lateral_shift=self.future.result()
+                    self.path=self.execution_path(self.path)
                     self.planning_time+=self.path.elapsed;self.total_planned_length+=self.path.length
                     self.gear_changes+=self.path.gear_changes
                     if not self.execution_grid.path_free(self.path.states,self.footprints):
@@ -678,7 +687,7 @@ class AutoParking(Node):
                         planning_map_stamp_ns=self.execution_grid.map_stamp_ns,raw_map_stamp_ns=latest.map_stamp_ns,
                         beam_gap_fill=filled,
                         metric_note='Same full footprint and nearest-cell EDT for both hard checks; bilinear sampling only for soft cost. Differences reflect map snapshots or optional gap filling.')
-                    self.controller=Controller(self.path,self.geometry,speed_factor=float(self.get_parameter("parking_speed_factor").value),completion_hinge_deg=float(self.get_parameter("completion_hinge_deg").value))
+                    self.controller=self.make_controller(self.path)
                     self.live_block.reset()
                     self.get_logger().info('[CLEARANCE PATH] '+json.dumps(self.clearance_metrics))
                     self.get_logger().info('[PATH QUALITY] '+json.dumps({
@@ -865,7 +874,7 @@ class AutoParking(Node):
             return False
         self.final_corrections+=1
         self.path=RigPath(states,np.full(len(states),gear),np.zeros(len(states)))
-        self.controller=Controller(self.path,self.geometry,speed_factor=float(self.get_parameter("parking_speed_factor").value),completion_hinge_deg=float(self.get_parameter("completion_hinge_deg").value))
+        self.controller=self.make_controller(self.path)
         self.get_logger().info(f'[FINAL_CORRECTION] {self.final_corrections}: straight {-longitudinal:+.3f}m, lateral={lateral:+.3f}m')
         return True
 
@@ -887,7 +896,7 @@ class AutoParking(Node):
         states,delta=best;self.send(0,0)
         self.articulation_recoveries+=1;self.recovering=True;self.deviation_since=None
         self.path=RigPath(states,np.ones(len(states),dtype=int),np.full(len(states),delta))
-        self.controller=Controller(self.path,self.geometry,speed_factor=float(self.get_parameter("parking_speed_factor").value),completion_hinge_deg=float(self.get_parameter("completion_hinge_deg").value))
+        self.controller=self.make_controller(self.path)
         self.get_logger().info(f'[ARTICULATION_RECOVERY] {self.articulation_recoveries}: forward {self.path.length:.2f}m steer={math.degrees(delta):.0f}deg, phi {math.degrees(wrap(s[3]-s[2])):.1f}->{math.degrees(wrap(states[-1,3]-states[-1,2])):.1f}deg')
         return True
 
@@ -980,6 +989,9 @@ class AutoParking(Node):
         info['legacy_stop_completed']=getattr(self,'legacy_stop_completed',None)
         if self.stage=='MANUAL_SURVEY':
             info['hand_push_remaining_m']=getattr(self,'hand_push_remaining_m',None)
+        if getattr(self, 'field_auto', False):
+            info['field_auto'] = True
+            info['field_hold'] = self.field_hold_since is not None and self.stage in self.search_stages
         info['goal_lateral_shift_m']=self.goal_lateral_shift
         info['planning_map_stamp_ns']=getattr(self,'planning_map_stamp_ns',None)
         info.update(map_age_s=now-self.map_wall,lidar_age_s=now-self.scan_wall,

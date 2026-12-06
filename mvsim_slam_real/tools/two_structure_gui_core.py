@@ -27,6 +27,8 @@ MODES = {
                     {'require_camera': 'true', 'execute_parking': 'false'}),
     'camera_full': ('5. LiDAR+카메라 · 자동 탐색 → 실제 주차',
                     {'require_camera': 'true', 'execute_parking': 'true'}),
+    'lidar_field_auto': ('6. LiDAR + IMU · 자동 주차 검증 (모터 OFF)',
+                         {'require_camera': 'false', 'field_auto': 'true', 'execute_parking': 'true'}),
 }
 MODE_BY_LABEL = {label: mode for mode, (label, _) in MODES.items()}
 
@@ -59,6 +61,13 @@ def placement_guide(mode, height=None):
                 '정지 확인 후 트레일러 직선 가정으로 참고 경로를 계획합니다.\n'
                 '실제 트레일러가 꺾여 있으면 계획의 시작 자세와 다릅니다. 모터 구동은 꺼져 있습니다.\n'
                 '낮은 차량이 LiDAR 스캔 높이에 잡히는지도 확인하세요.')
+    if mode == 'lidar_field_auto':
+        return ('[LiDAR + 두 IMU · 자동 주차 검증]\n'
+                '두 정지 차량은 진행 방향 왼쪽에 평행하게 놓으세요.\n'
+                '견인차 바퀴와 트레일러를 일자로 두고 차에서 떨어지세요.\n'
+                '테스트 실행 후 센서를 확인하고 [자동 주차 검증 시작]을 누르세요.\n'
+                '모터를 연결하지 않고 ROS 상태와 모의 구동 명령을 확인합니다.\n'
+                '주차 완료까지 확인하려면 차량 위치가 갱신되는 시뮬레이션 입력이 필요합니다.')
     if height is None:
         tall = '· 높이: LiDAR 스캔 높이보다 높아야 함 (vehicle_geometry.yaml의 lidar_mounting_offset z)'
     else:
@@ -94,6 +103,35 @@ def guidance_link_lost(packet, receipt_age, stamp_age):
     return bool(packet and packet.get('state') != 'inactive'
                 and (packet.get('armed', True) or packet.get('stop_requested'))
                 and (not -.03 <= stamp_age <= 1. or receipt_age > 1.))
+
+
+def field_auto_status(packet):
+    stages = {'WAIT_FOR_LOCALIZATION': 'SLAM과 두 IMU 확인 중',
+              'WAIT_FOR_START_COMMAND': '차량 정지 · 자동 주차 검증 시작 대기',
+              'CALIBRATE_TRAILER': '트레일러 위치 확인 중',
+              'SEARCH_FORWARD': '저속 직진 · 주차 공간 탐색',
+              'FIRST_OBSTACLE_SEEN': '저속 직진 · 첫 번째 차량 확인',
+              'GAP_SEEN': '저속 직진 · 주차 칸 후보 확인',
+              'SECOND_OBSTACLE_SEEN': '저속 직진 · 통과 정지 위치 확인',
+              'STOP_AND_STABILIZE': '자동 정지 · 차가 멈췄는지 확인 중',
+              'DETECT_TARGET': '정지 유지 · 주차 칸 재확인',
+              'PLAN': '정지 유지 · 주차 궤적 계획 중',
+              'REPLAN': '정지 유지 · 주차 궤적 재계획 중',
+              'READY': '경로 확인 완료 · 최신 지도 검사 중',
+              'EXECUTE': '자동 주차 경로 추종 중',
+              'PARKED': '주차 완료 · 차량 정지',
+              'EMERGENCY_STOP': '비상정지 · 테스트 재시작 필요',
+              'FAILED': '시험 실패 · 차량 정지'}
+    stage = (packet or {}).get('state')
+    text = stages.get(stage, '자동 주차 노드 대기')
+    if stage in ('FAILED', 'EMERGENCY_STOP'):
+        reason = explain(packet.get('failure'))[0]
+        return text+('\n'+reason if reason else ''), '#b03a2e'
+    if packet and packet.get('field_hold'):
+        text = '차량 정지 · 확정 칸 또는 정지 위치 재확인 중'
+    text = '모터 출력 꺼짐 · '+text
+    color = '#8c5900' if packet and packet.get('field_hold') else '#1e6b50' if stage == 'PARKED' else '#245579'
+    return text, color
 
 
 def manual_guidance_status(packet, receipt_age=0., stamp_age=0., link_fault=False):
@@ -154,6 +192,8 @@ def primary_action(mode):
     """Only offer the start service appropriate for the selected survey mode."""
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}')
+    if mode == 'lidar_field_auto':
+        return 'start_search', '자동 주차 검증 시작'
     if MODES[mode][1].get('survey_only') == 'true':
         return 'start_parking', '정지 후 참고 경로 계획'
     if MODES[mode][1].get('manual_survey') == 'true':
@@ -167,6 +207,8 @@ def launch_arguments(settings):
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}')
     survey = MODES[mode][1].get('survey_only') == 'true'
+    if mode == 'lidar_field_auto' and settings.get('enable_actuation'):
+        raise ValueError('자동 주차 검증 모드에서는 실차 출력을 켤 수 없습니다.')
     camera_required = MODES[mode][1].get('require_camera') == 'true'
     camera = camera_required or mode == 'survey_camera'
     args = {'development_mode': 'false', 'start_g6_driver': 'true', **MODES[mode][1]}
@@ -279,6 +321,9 @@ EXPLANATIONS = [
     (r'localization/map stream stale', '위치추정·지도·스캔 중 하나가 끊겼습니다', '/scan, /map, /parking/state 발행 주기를 확인하세요.'),
     (r'gap revalidation timed out', '정지 후 30초 안에 공간을 다시 확인하지 못했습니다',
      '정지 위치에서 공간이 가려지거나 카메라 시야를 벗어났는지 확인하세요.'),
+    (r'forward stop sweep blocked or unobserved', '전진 정지 구간에 장애물이나 미관측 공간이 있습니다', ''),
+    (r'confirmed bay lost; vehicle held for revalidation', '확정했던 주차 칸을 다시 확인하지 못했습니다', ''),
+    (r'live (SLAM/map/scan/IMU stream|vehicle state) lost', 'LiDAR·SLAM 또는 IMU 위치 정보가 끊겨 정지했습니다', ''),
     (r'rig did not settle with fresh localization', '최신 위치 정보에서 정지를 확인하지 못했습니다',
      '차량이 움직이는지와 위치추정·지도·스캔 발행 주기를 확인하세요.'),
     (r'no bay-contained goal has a safe reverse entry|no bay-contained goal has an observed-safe staging pose|no observed-safe staging pose for any goal candidate',

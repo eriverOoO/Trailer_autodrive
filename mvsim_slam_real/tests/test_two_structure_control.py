@@ -1,7 +1,9 @@
 """ROS node entry/command guards with synthetic state, never physical actuation."""
 
 from pathlib import Path
+from dataclasses import replace
 import json
+import math
 import sys
 import time
 from unittest.mock import Mock
@@ -57,6 +59,84 @@ def test_idle_cannot_publish_nonzero_and_auto_search_needs_camera(node):
     node.stop_test(Trigger.Request(), Trigger.Response())
     node.send(.14, .1)
     assert node.cmd.publish.call_args.args[0].linear.x == 0.0
+
+
+def test_field_auto_drives_only_with_a_clear_sweep_and_stops_for_confirmed_bay(node, monkeypatch):
+    import observed_stop
+    import real_parking.two_structure_test as controller
+    node.field_auto = True
+    node.test_motion_enabled = True
+    node.stage = 'SEARCH_FORWARD'
+    node.current, node.road_pose = np.zeros(4), np.zeros(3)
+    grid = Mock(map_sequence=1)
+    node.search_grid = lambda: grid
+    node.cmd = Mock()
+    safe = Mock(return_value={'safe': True})
+    monkeypatch.setattr(observed_stop, 'safe_stop_sweep', safe)
+    node.send(.1, 0.)
+    assert node.cmd.publish.call_args.args[0].linear.x == .1
+
+    candidate = Target(np.array([3., 2.]), 0., 3.3, 1.10)
+    pair = PairObservation(target=candidate, components=(np.ones((1, 2)), np.ones((1, 2))))
+    node.field_bay = pair
+    node.send(.1, 0.)
+    assert node.stage == 'SEARCH_FORWARD' and node.field_hold_since is not None
+    assert node.cmd.publish.call_args.args[0].linear.x == 0.
+
+    node.last_gap_observation, node.observation_hits = pair, 3
+    monkeypatch.setattr(controller, 'clear_pass_distance', lambda *args: 0.)
+    node.send(.1, 0.)
+    assert node.stage == 'STOP_AND_STABILIZE'
+    assert node.cmd.publish.call_args.args[0].linear.x == 0.
+
+    node.stage = 'SEARCH_FORWARD'
+    grid.map_sequence = 2
+    safe.return_value = {'safe': False}
+    node.send(.1, 0.)
+    assert node.stage == 'EMERGENCY_STOP'
+    assert node.cmd.publish.call_args.args[0].linear.x == 0.
+
+    node.stage = 'EXECUTE'
+    node.field_speed, node.field_steering_rate = .10, math.radians(20.)
+    node.grid = lambda *_: Mock(path_free=Mock(return_value=False))
+    node.send(-.10, 0.)
+    assert node.stage == 'EMERGENCY_STOP' and 'stopping envelope' in node.failure
+    assert node.cmd.publish.call_args.args[0].linear.x == 0.
+
+
+def test_field_tracking_refines_a_join_and_follows_quantized_steering(node):
+    from real_parking.field_tracking import FieldController, refine_field_path
+    from real_vehicle_bridge.adapter import AdapterConfig, Conversion
+    from tractor_trailer_hybrid_astar import Path as RigPath
+    from tractor_trailer_model import step, wrap
+
+    limit = math.radians(12.2)
+    rate = math.radians(20.)
+    geometry = replace(node.geometry, max_steer=limit)
+    state = np.zeros(4)
+    commanded = np.deg2rad(np.repeat([-6., 8., -4.], [6, 20, 10]))
+    states = [state.copy()]
+    for steering in commanded:
+        states.append(step(states[-1], -.10, steering, .5, geometry))
+    # Model a join from the exact measured stop to a nearby departure path.
+    states[1] += [0., .01, 0., -.02]
+    route = RigPath(np.asarray(states), -np.ones(len(states), dtype=int), np.r_[commanded[0], commanded])
+    refined = refine_field_path(route, geometry, .10, rate, 0.)
+    assert np.allclose(refined.states[0], state)
+
+    tracker = FieldController(refined, geometry, .10, rate)
+    actuator = Conversion(AdapterConfig(geometry.wheelbase, limit, rate, .10, .10, drive_pwm=35,
+                                        left_steering_full_scale=math.radians(14.2)))
+    for _ in range(300):
+        speed, delta, done = tracker.command(state)
+        if done:
+            break
+        steer, pwm, _ = actuator.convert(speed, speed*math.tan(delta)/geometry.wheelbase, .1)
+        steering = -steer/7*math.radians(14.2 if steer < 0 else 12.2)
+        state = step(state, math.copysign(.10, pwm) if pwm else 0., steering, .1, geometry)
+    assert done
+    assert np.linalg.norm(state[:2]-route.states[-1, :2]) < .06
+    assert np.max(np.abs(wrap(state[2:]-route.states[-1, 2:]))) < math.radians(5.)
 
 
 def test_manual_handoff_requires_stop_and_enters_existing_settle_state(node):

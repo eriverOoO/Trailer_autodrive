@@ -110,3 +110,19 @@ def test_unarmed_survey_waits_and_recovered_link_keeps_stop_banner():
     active['stationary'] = True
     text, _, alarm = core.manual_guidance_status(active, link_fault=True)
     assert '테스트를 다시 시작' in text and not alarm
+
+
+def test_field_auto_mode_and_status_use_automatic_search_and_motion():
+    settings = dict(core.DEFAULT_SETTINGS, mode='lidar_field_auto', lidar_port='/dev/g6',
+                    tractor_imu_port='/dev/tractor', trailer_imu_port='/dev/trailer',
+                    enable_actuation=False)
+    args = dict(arg.split(':=', 1) for arg in core.launch_arguments(settings))
+    assert core.primary_action(settings['mode'])[0] == 'start_search'
+    assert args['field_auto'] == args['execute_parking'] == 'true'
+    assert args['require_camera'] == args['enable_actuation'] == 'false'
+    assert '모터 출력 꺼짐' in core.field_auto_status({'state': 'EXECUTE'})[0]
+    assert '차량 정지' in core.field_auto_status({'state': 'GAP_SEEN', 'field_hold': True})[0]
+    assert '주차 완료' in core.field_auto_status({'state': 'PARKED'})[0]
+    settings['enable_actuation'] = True
+    with pytest.raises(ValueError, match='실차 출력'):
+        core.launch_arguments(settings)
