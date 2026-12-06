@@ -68,6 +68,6 @@ geometry,reflective,D (ViT-S),3,0.3333333333333333,0.3333333333333333,0.125,0.17
 geometry,reflective,E,3,0.3333333333333333,0.3333333333333333,0.19999999999999998,0.21213203435596423,21.165,"{""parked"": 1, ""no_bay"": 1, ""collision"": 1}"
 geometry,tall,A,3,0.0,0.6666666666666666,0.0,0.0,72.93,"{""collision"": 2, ""no_bay"": 1}"
 geometry,tall,B,3,0.0,0.6666666666666666,0.0,0.0,52.175,"{""collision"": 2, ""no_bay"": 1}"
-geometry,tall,D (ViT-L),2,0.0,0.0,0.3,,1141.41,"{""no_path"": 1, ""outside_true_bay"": 1}"
+geometry,tall,D (ViT-L),3,0.0,0.0,0.3,,1361.4033333333334,"{""no_path"": 2, ""outside_true_bay"": 1}"
 geometry,tall,D (ViT-S),3,0.0,0.6666666666666666,0.05,0.0,117.59,"{""collision"": 2, ""no_bay"": 1}"
 geometry,tall,E,3,0.0,0.6666666666666666,0.0,0.0,39.005,"{""collision"": 2, ""no_bay"": 1}"
