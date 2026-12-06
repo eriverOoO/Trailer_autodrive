@@ -55,7 +55,7 @@ def placement_guide(mode, height=None):
         return ('[IMU 없이 손밀기]\n현재 실행 중인 LiDAR·SLAM을 사용합니다.\n'+sensors+
                 '출발 위치에서 약 1초간 멈추면 탐색 기준을 잡습니다.\n'
                 '빨간 밀기 중지 + 반복음이 나오면 멈추세요. 실제 제동은 하지 않습니다.\n'
-                '관절각 미측정: 정지 안내에는 전체 차체 크기의 보수적인 통과 여유를 사용합니다.\n'
+                '트레일러를 일자로 맞추고 미세요. 트레일러 뒤쪽이 지나고 차체 공간이 확보되는 지점을 안내합니다.\n'
                 '정지 확인 후 트레일러 직선 가정으로 참고 경로를 계획합니다.\n'
                 '실제 트레일러가 꺾여 있으면 계획의 시작 자세와 다릅니다. 모터 구동은 꺼져 있습니다.\n'
                 '낮은 차량이 LiDAR 스캔 높이에 잡히는지도 확인하세요.')
@@ -90,16 +90,35 @@ def placement_guide(mode, height=None):
     return '\n'.join(lines)
 
 
-def manual_guidance_status(packet, receipt_age=0., stamp_age=0.):
+def guidance_link_lost(packet, receipt_age, stamp_age):
+    return bool(packet and packet.get('state') != 'inactive'
+                and (packet.get('armed', True) or packet.get('stop_requested'))
+                and (not -.03 <= stamp_age <= 1. or receipt_age > 1.))
+
+
+def manual_guidance_status(packet, receipt_age=0., stamp_age=0., link_fault=False):
     """Turn current operator advice into a banner; a lost active stream requests stop."""
+    link_lost = guidance_link_lost(packet, receipt_age, stamp_age)
+    if link_fault or link_lost:
+        stopped = packet and packet.get('stationary') and not link_lost
+        return '밀기 중지 · 탐색 안내 연결 끊김\n멈춘 뒤 센서 확인 · 테스트를 다시 시작하세요', '#b03a2e', not stopped
     if not packet or packet.get('state') == 'inactive':
         return '손밀기 안내 · 탐색 노드 대기', '#34495e', False
-    if not -.03 <= stamp_age <= 1. or receipt_age > 1.:
-        return '밀기 중지 · 탐색 안내 연결 끊김\n멈춘 뒤 센서·탐색 노드를 확인하세요', '#b03a2e', True
     reason = packet.get('reason', '')
     if packet.get('stop_requested'):
         if packet.get('stationary'):
             if packet.get('survey_only'):
+                if 'pass_stop' in packet:
+                    stage = packet.get('preview_state')
+                    if stage == 'PREVIEW_READY':
+                        return '정지 확인 · 참고 경로 생성 완료', '#1e6b50', False
+                    if stage == 'PREVIEW_FAILED':
+                        return '정지 유지 · 참고 경로 계획 실패\n'+packet.get('preview_failure', ''), '#8c5900', False
+                    if stage == 'PLAN_PREVIEW':
+                        return '정지 확인 · 참고 경로 계획 중', '#245579', False
+                    if packet['pass_stop']:
+                        return '정지 확인 · 통과 위치와 주차공간 재확인 중', '#8c5900', False
+                    return '정지 유지\n'+reason, '#b03a2e', False
                 return '정지 확인 · 그대로 유지하세요\n트레일러 직선 가정으로 참고 경로 계획 · 모터 구동 꺼짐', '#1e6b50', False
             return '정지 확인 · 그대로 유지하세요\n주차하려면 손을 떼고 주변에서 떨어진 뒤 [주차 시작]', '#1e6b50', False
         return '밀기 중지 · 지금 멈추세요\n'+reason, '#b03a2e', True

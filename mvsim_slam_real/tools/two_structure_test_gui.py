@@ -154,6 +154,7 @@ class TestWindow:
         self.preview, self.running_settings = preview, None
         self.ui_running = False
         self.hand_push_stop_alerted = False
+        self.guidance_link_fault = False
         self.process, self.lines = None, queue.Queue()
         self.process_kind, self.sequence_dialog, self.sequence_file = 'stack', None, None
         self.photo, self.last_render, self.map_key, self.map_data = None, 0., None, None
@@ -220,6 +221,9 @@ class TestWindow:
         if self.ui_running == running:
             return
         self.ui_running = running
+        self.guidance_link_fault = False
+        if self.ros is not None:
+            self.ros.latest.pop('manual_guidance', None)
         for widget, idle_state in self.setting_widgets:
             widget.configure(state='disabled' if running else idle_state)
         self.run_button.configure(state='disabled' if running or self.preview else 'normal')
@@ -503,11 +507,16 @@ class TestWindow:
 
     def update_manual_guidance(self):
         now = time.monotonic()
-        item = self.ros.latest.get('manual_guidance') if self.ros else None
+        test_ended = self.process is not None and not self.ui_running
+        item = self.ros.latest.get('manual_guidance') if self.ros and not test_ended else None
         packet = item[1] if item else None
         clock_ns = self.ros.node.get_clock().now().nanoseconds if self.ros else 0
         stamp_age = (clock_ns-packet.get('stamp_ns', 0))/1e9 if packet else 0.
-        text, color, alarm = core.manual_guidance_status(packet, now-item[0] if item else 0., stamp_age)
+        receipt_age = now-item[0] if item else 0.
+        if packet and packet.get('survey_only'):
+            self.guidance_link_fault |= core.guidance_link_lost(packet, receipt_age, stamp_age)
+        text, color, alarm = core.manual_guidance_status(
+            packet, receipt_age, stamp_age, link_fault=self.guidance_link_fault)
         if now < self.alert_test_until and not alarm:
             text, color, alarm = '알림 시험 · 밀기 중지\n소리가 들리는지 확인하세요 (차량 명령 없음)', '#b03a2e', False
         flash = alarm and int(now*2) % 2 == 0

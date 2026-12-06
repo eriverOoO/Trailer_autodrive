@@ -50,6 +50,44 @@ Bringup 설치 목록은 일반 파일만 포함하므로 `launch/__pycache__`�
 창의 지도에 확정 공간(초록)·후보(노랑)·구조물(파랑)·벽(진회색)·차량(빨강)·계획 경로(주황)가 표시되고,
 인식이나 주차가 실패하면 이유와 확인할 것을 한국어로 보여 줍니다.
 
+### IMU 없이 손밀기 · 정지 위치와 참고 경로 확인
+
+1. 12월 1일 시험과 비교하려면 두 정지 차량 사이 간격과 출발선을 그대로 두고, 실제 간격과 도로 쪽 옆거리를 줄자로 기록합니다. 두 차량은 진행 방향 왼쪽에서 평행하게 두고, 양쪽 차체가 LiDAR 높이에 걸리는지 확인합니다. 두 번째 차량을 지나 계속 밀 수 있도록 앞쪽 도로를 비웁니다.
+2. 견인차 바퀴와 트레일러를 일자로 맞춥니다. ROS bag 녹화를 먼저 시작하고, 별도 터미널에서 새 LiDAR·SLAM 세션을 실행합니다. GUI의 **LiDAR · IMU 없이 손밀기 → 참고 경로**를 선택하고 **테스트 실행**을 누릅니다. 이전 시험처럼 카메라 화면이 필요하면 **LiDAR + 카메라 보조 · IMU 없이 손밀기 → 참고 경로**를 선택합니다. 실차 출력은 끈 상태로 둡니다.
+3. 출발선에서 **출발 대기**가 **공간 탐색 중**으로 바뀔 때까지 약 1초간 멈춥니다. 트레일러 뒤에서 조향하지 않고 천천히 밀면, 공간 확인 후 통과 위치까지 남은 거리가 표시됩니다. **일시 정지**는 칸이나 정지 위치를 다시 확인하는 중입니다. 멈춘 상태에서 확인이 연속으로 약 1초 유지되면 진행 안내가 돌아옵니다. 빨간 **밀기 중지**가 뜨면 손으로 멈춥니다. 센서나 안내 연결 오류가 표시되면 원인을 확인한 뒤 **테스트 종료 → 테스트 실행**으로 다시 시작합니다.
+4. **통과 위치 도달**로 멈췄다면 트레일러를 일자로 유지한 채 약 1초간 정지합니다. **참고 경로 생성 완료**와 지도상의 주황색 경로가 모두 보이면 해당 시험의 계획 단계가 성공한 것입니다. 계획이 실패하거나 공간을 잃었다면 새 시도를 시작하기 전에 정지 이유와 지도 화면을 저장합니다.
+
+코드를 반영한 실차 워크스페이스에서 빌드합니다.
+
+```bash
+source /opt/ros/humble/setup.bash
+source tools/g6_env.bash
+colcon build --base-paths src --symlink-install --packages-select real_parking
+```
+
+녹화·LiDAR·GUI 터미널에 같은 `ROS_DOMAIN_ID`와 `ROS_LOCALHOST_ONLY`를 설정합니다. 아래 녹화를 먼저 시작합니다.
+
+```bash
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+bash tools/record_parking_bag.sh /scan_matched_points2 \
+  /parking_test/observation /parking_test/manual_guidance /parking/survey_planned_path
+```
+
+새 LiDAR·SLAM은 별도 터미널에서 실행합니다. `lidar_port`는 실제 장치에 맞춥니다.
+
+```bash
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+source tools/g6_env.bash
+ros2 launch mvsim_slam_real_bringup g6_slam.launch.py \
+  lidar_port:=/dev/lidar_g6 frame_mode:=sensor use_imu:=false
+```
+
+GUI는 아이콘이나 `bash tools/run_two_structure_gui.sh`로 엽니다. 시험 뒤 bag은 Ctrl+C로 닫습니다.
+
+해당 모드는 직선으로 정렬된 트레일러를 가정합니다. 목표 자세와 통과 위치의 차체 여유로 정지 위치를 찾고, 실제 정지 자세에서 최신 점유 지도로 주차 경로 전체를 검사합니다.
+
 ### 배치 기준 (창의 "배치 안내"와 같음)
 
 | 항목 | 기준 |
