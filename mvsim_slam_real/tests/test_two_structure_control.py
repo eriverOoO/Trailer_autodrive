@@ -59,6 +59,42 @@ def test_idle_cannot_publish_nonzero_and_auto_search_needs_camera(node):
     assert node.cmd.publish.call_args.args[0].linear.x == 0.0
 
 
+def test_field_auto_drives_only_with_a_clear_sweep_and_stops_for_confirmed_bay(node, monkeypatch):
+    import observed_stop
+    import real_parking.two_structure_test as controller
+    node.field_auto = True
+    node.test_motion_enabled = True
+    node.stage = 'SEARCH_FORWARD'
+    node.current, node.road_pose = np.zeros(4), np.zeros(3)
+    grid = Mock(map_sequence=1)
+    node.search_grid = lambda: grid
+    node.cmd = Mock()
+    safe = Mock(return_value={'safe': True})
+    monkeypatch.setattr(observed_stop, 'safe_stop_sweep', safe)
+    node.send(.1, 0.)
+    assert node.cmd.publish.call_args.args[0].linear.x == .1
+
+    candidate = Target(np.array([3., 2.]), 0., 3.3, 1.10)
+    pair = PairObservation(target=candidate, components=(np.ones((1, 2)), np.ones((1, 2))))
+    node.field_bay = pair
+    node.send(.1, 0.)
+    assert node.stage == 'SEARCH_FORWARD' and node.field_hold_since is not None
+    assert node.cmd.publish.call_args.args[0].linear.x == 0.
+
+    node.last_gap_observation, node.observation_hits = pair, 3
+    monkeypatch.setattr(controller, 'clear_pass_distance', lambda *args: 0.)
+    node.send(.1, 0.)
+    assert node.stage == 'STOP_AND_STABILIZE'
+    assert node.cmd.publish.call_args.args[0].linear.x == 0.
+
+    node.stage = 'SEARCH_FORWARD'
+    grid.map_sequence = 2
+    safe.return_value = {'safe': False}
+    node.send(.1, 0.)
+    assert node.stage == 'EMERGENCY_STOP'
+    assert node.cmd.publish.call_args.args[0].linear.x == 0.
+
+
 def test_manual_handoff_requires_stop_and_enters_existing_settle_state(node):
     node.operation = 'manual'
     node.current = np.array([0., 0., 0., 0.])

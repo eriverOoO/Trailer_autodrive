@@ -56,7 +56,7 @@ class RosLink:
         from tf2_ros import Buffer, TransformListener
         from nav_msgs.msg import OccupancyGrid, Path as RosPath
         from sensor_msgs.msg import Image, LaserScan
-        from std_msgs.msg import String
+        from std_msgs.msg import Bool, String
         from std_srvs.srv import Trigger
         self.rclpy, self.Trigger = rclpy, Trigger
         rclpy.init()
@@ -84,6 +84,8 @@ class RosLink:
         self.node.create_subscription(LaserScan, '/scan', lambda m: self.store('scan', m), qos_profile_sensor_data)
         self.clients = {name: self.node.create_client(Trigger, '/parking_test/'+name)
                         for name in ('start_search', 'start_parking', 'stop')}
+        self.emergency_pub = self.node.create_publisher(Bool, '/parking/emergency_stop', 1)
+        self.stop_message = Bool(data=True)
 
     def store(self, key, message):
         if hasattr(message, 'data') and isinstance(message.data, str):
@@ -154,6 +156,7 @@ class TestWindow:
         self.preview, self.running_settings = preview, None
         self.ui_running = False
         self.hand_push_stop_alerted = False
+        self.guidance_link_fault = False
         self.process, self.lines = None, queue.Queue()
         self.process_kind, self.sequence_dialog, self.sequence_file = 'stack', None, None
         self.photo, self.last_render, self.map_key, self.map_data = None, 0., None, None
@@ -220,6 +223,11 @@ class TestWindow:
         if self.ui_running == running:
             return
         self.ui_running = running
+        self.guidance_link_fault = False
+        if self.ros is not None:
+            self.ros.latest.pop('manual_guidance', None)
+            if self.running_mode() == 'lidar_field_auto':
+                self.ros.latest.pop('status', None)
         for widget, idle_state in self.setting_widgets:
             widget.configure(state='disabled' if running else idle_state)
         self.run_button.configure(state='disabled' if running or self.preview else 'normal')
@@ -238,11 +246,13 @@ class TestWindow:
         self.guide.insert('1.0', core.placement_guide(self.vars['mode'].get(), core.lidar_height(geometry)))
         self.guide.configure(state='disabled')
         self.primary_button.configure(text=core.primary_action(self.vars['mode'].get())[1])
+        field_auto = self.vars['mode'].get() == 'lidar_field_auto'
+        self.stop_button.configure(text='비상정지' if field_auto else '정지')
         survey = core.MODES[self.vars['mode'].get()][1].get('survey_only') == 'true'
         if survey:
             self.vars['enable_actuation'].set(False)
         self.actuation.configure(state='disabled' if survey or self.ui_running else 'normal')
-        self.sequence_button.configure(state='disabled' if survey or self.ui_running else 'normal')
+        self.sequence_button.configure(state='disabled' if survey or field_auto or self.ui_running else 'normal')
 
 
         service, label = core.primary_action(self.vars['mode'].get())
@@ -251,6 +261,8 @@ class TestWindow:
             self.vars['enable_actuation'].set(False)
             self.actuation.configure(state='disabled')
             self.mode_hint.configure(text=('IMU 없이 손밀기 · 트레일러 직선 가정 참고 계획' if survey else '손으로 밀기 · 모터 출력 없이 경로 계획까지'))
+        elif field_auto:
+            self.mode_hint.configure(text='저속 전진 · 자동 정지 · 경로 계획 · 실제 주차')
         else:
             self.mode_hint.configure(text='실차를 움직이려면 실차 출력 허용을 켜세요.')
 
@@ -280,6 +292,10 @@ class TestWindow:
         if str(settings.get('ROS_DOMAIN_ID', '')) != os.environ.get('ROS_DOMAIN_ID', ''):
             messagebox.showerror('ROS_DOMAIN_ID 변경됨', '창을 닫고 다시 열어야 새 ROS_DOMAIN_ID가 적용됩니다.')
             self.save(settings)
+            return
+        if (settings['mode'] == 'lidar_field_auto' and self.ros is not None
+                and self.ros.motion_source_running()):
+            messagebox.showerror('다른 테스트 실행 중', '같은 ROS 도메인의 기존 주차·모터 노드를 먼저 종료하세요.')
             return
         if self.ros is not None and self.ros.stack_running() and not messagebox.askyesno(
                 '이미 실행 중', '같은 ROS 도메인에 테스트 노드가 이미 있습니다(다른 터미널/창).\n'
@@ -363,6 +379,8 @@ class TestWindow:
         if self.process_kind == 'sequence':
             self.terminate()
         else:
+            if self.ros is not None and self.ui_running and self.running_mode() == 'lidar_field_auto':
+                self.ros.emergency_pub.publish(self.ros.stop_message)
             self.service('stop')
 
     def save(self, settings):
@@ -502,12 +520,24 @@ class TestWindow:
         self.append('[정지 알림 시험 · 소리가 들리는지 확인하세요. 차량 명령은 보내지 않습니다.]')
 
     def update_manual_guidance(self):
+        if self.process_kind != 'sequence' and self.running_mode() == 'lidar_field_auto':
+            status = self.fresh('status', 3.5) if self.ui_running and self.ros is not None else None
+            motors = self.ui_running and bool((self.running_settings or {}).get('enable_actuation'))
+            if status and not status.get('field_auto'):
+                status = None
+            text, color = core.field_auto_status(status, motors)
+            self.manual_alert.configure(text=text, bg=color)
+            return
         now = time.monotonic()
-        item = self.ros.latest.get('manual_guidance') if self.ros else None
+        test_ended = self.process is not None and not self.ui_running
+        item = self.ros.latest.get('manual_guidance') if self.ros and not test_ended else None
         packet = item[1] if item else None
         clock_ns = self.ros.node.get_clock().now().nanoseconds if self.ros else 0
         stamp_age = (clock_ns-packet.get('stamp_ns', 0))/1e9 if packet else 0.
-        text, color, alarm = core.manual_guidance_status(packet, now-item[0] if item else 0., stamp_age)
+        receipt_age = now-item[0] if item else 0.
+        self.guidance_link_fault |= core.guidance_link_lost(packet, receipt_age, stamp_age)
+        text, color, alarm = core.manual_guidance_status(
+            packet, receipt_age, stamp_age, link_fault=self.guidance_link_fault)
         if now < self.alert_test_until and not alarm:
             text, color, alarm = '알림 시험 · 밀기 중지\n소리가 들리는지 확인하세요 (차량 명령 없음)', '#b03a2e', False
         flash = alarm and int(now*2) % 2 == 0

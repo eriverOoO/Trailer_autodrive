@@ -211,3 +211,37 @@ def test_short_object_inside_bay_is_not_taken_as_rear_wall():
     grid.data[140:143, 160:170] = 100  # 0.5 m box half way into the bay
     result = lidar_observation(grid, road)
     assert result.target is None and not result.rear_wall
+
+
+def test_survey_merges_a_split_off_structure_edge_into_the_endpoint():
+    """A bumper/base split from its structure must end the bay, not sit inside it."""
+    from real_parking.two_structure_gap import PairConfig, observe_two_structure_gap
+    data = np.zeros((260, 360), dtype=np.int8)
+    data[120:136, 120:140] = 100           # first structure
+    data[120:136, 210:230] = 100           # second structure body
+    data[122:128, 206:207] = 100           # 6-cell edge piece 0.15 m in front of it
+    grid = planning_grid(data, .05, [-5., -5., 0.], simulation_clearance=True)
+    config = PairConfig(min_gap_length=2.19)
+    merged = observe_two_structure_gap(grid, np.zeros(3), config, require_camera=False,
+                                       minimum_goal_width=.91, minimum_plan_length=2.6)
+    split = observe_two_structure_gap(grid, np.zeros(3), PairConfig(min_gap_length=2.19, endpoint_merge_m=0.),
+                                      require_camera=False, minimum_goal_width=.91, minimum_plan_length=2.6)
+    assert merged.target is not None
+    assert merged.target.length < split.lidar_target.length-.15
+    assert split.target is None and 'occupied_group_cells=6/4' in split.reason
+
+
+def test_inset_trims_an_object_near_one_end_despite_a_structure_cell_at_the_other():
+    from real_parking.two_structure_gap import inset_free_bay
+    from tractor_parking_perception import Target
+    data = np.zeros((260, 360), dtype=np.int8)
+    bay = Target(np.array([2., 1.5]), 0., 3.7, 1.1, 'bay')
+    # bay spans x 0.15-3.85 m
+    data[129, 103] = 100            # parked-car cell grazing the near end (x = 0.175 m)
+    data[128:132, 170:174] = 100    # 0.2 m object near the far end (x = 3.525-3.675 m)
+    grid = planning_grid(data, .05, [-5., -5., 0.], simulation_clearance=True)
+    inset = inset_free_bay(grid, bay, 2.6, .91)
+    assert inset is not None and inset.width == pytest.approx(1.1)
+    assert 2.6 <= inset.length < 3.7
+    ends = inset.center[0]-inset.length/2, inset.center[0]+inset.length/2
+    assert ends[0] > .175+.025 and ends[1] < 3.525-.025

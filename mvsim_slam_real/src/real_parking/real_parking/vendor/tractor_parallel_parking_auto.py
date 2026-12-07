@@ -980,6 +980,9 @@ class AutoParking(Node):
         info['legacy_stop_completed']=getattr(self,'legacy_stop_completed',None)
         if self.stage=='MANUAL_SURVEY':
             info['hand_push_remaining_m']=getattr(self,'hand_push_remaining_m',None)
+        if getattr(self, 'field_auto', False):
+            info['field_auto'] = True
+            info['field_hold'] = self.field_hold_since is not None and self.stage in self.search_stages
         info['goal_lateral_shift_m']=self.goal_lateral_shift
         info['planning_map_stamp_ns']=getattr(self,'planning_map_stamp_ns',None)
         info.update(map_age_s=now-self.map_wall,lidar_age_s=now-self.scan_wall,
