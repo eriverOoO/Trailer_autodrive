@@ -1,0 +1,7 @@
+{
+  "checkpoint": "/home/heven/Trailer_autodrive/artifacts/ride_on_detector/ride_on_yolo11n.onnx",
+  "sha256": "173c7f0b2e0aaa02dc1eb2edd45f463b10521279dfbc87cb7fdb8727f51d2e0a",
+  "provider": "CPUExecutionProvider",
+  "confidence": 0.65,
+  "camera_policy": "required"
+}

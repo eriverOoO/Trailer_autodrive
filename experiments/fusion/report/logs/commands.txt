@@ -1,0 +1,25 @@
+Working directory: /home/heven/Trailer_autodrive_fusion
+F=experiments/fusion
+R=experiments/fusion/runs/pilot
+V=/home/heven/Trailer_autodrive/.venv-vision-ros/bin/python
+G=/home/heven/sumo-venv/bin/python
+CACHE=/home/heven/fusion_model_cache
+MOGE_ENV=$CACHE/MoGe:$CACHE/hf_deps:$CACHE/deps:$CACHE/ml_deps
+YOLO=/home/heven/Trailer_autodrive/artifacts/ride_on_detector/ride_on_yolo11n.onnx
+ROS_WS=/home/heven/Trailer_autodrive/mvsim_slam_real
+BAG=$ROS_WS/log/hand_push_20261201_184243/rosbag_mcap
+export OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=4
+source "$ROS_WS/tools/g6_env.bash"
+"$V" "$F/scene.py" "$R"    # seeds 101 202 303, 9 frames per run
+PYTHONPATH="$MOGE_ENV" "$G" "$F/moge_infer.py" "$R/sensors" "$R/moge" "$CACHE/moge2-vits.pt" --fov 65 --tokens 600 --seed 710
+"$V" "$F/check_calibration.py" "$R/sensors" "$R/result/calibration_verification.json"
+"$V" "$F/offline.py" "$R" "$R/result" --yolo "$YOLO" --moge "$R/moge"
+"$V" "$F/closed_loop.py" "$R" "$R/result" --planner-timeout 4
+"$V" "$F/report.py" "$R" "$R/result" "$F/report"
+"$V" "$F/plot_collision.py" "$R" "$R/result" "$F/report/failure_cone_collision.png"
+/usr/bin/python3 "$F/extract_field.py" "$BAG" "$R/field_sensors" --count 12 --stride 16
+PYTHONPATH="$MOGE_ENV" "$G" "$F/moge_infer.py" "$R/field_sensors" "$R/field_moge" "$CACHE/moge2-vits.pt" --tokens 600
+"$V" "$F/field_report.py" "$R/field_sensors/field_184243.npz" "$R/field_moge/field_184243.npz" "$YOLO" "$F/report"
+"$V" "$F/offline.py" "$R" "$R/sensitivity" --yolo "$YOLO" --moge "$R/moge" --camera-policy corroborate
+live="env PYTHONPATH=$MOGE_ENV OMP_NUM_THREADS=4 $G $F/moge_worker.py $CACHE/moge2-vits.pt"
+"$V" "$F/closed_loop.py" "$R" "$R/sensitivity" --scenarios tall low_car cones --moge-worker "$live"

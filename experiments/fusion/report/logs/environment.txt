@@ -1,0 +1,11 @@
+2026-12-04T14:34:23+09:00
+Linux 6.8.0-149-generic x86_64 GNU/Linux
+NVIDIA GeForce RTX 4070 Laptop GPU, 580.178.04, 8188 MiB
+Project baseline: 052b6c62b1fb9652ebc53938c10cf120939ebf1e
+PointDiT: 11f53a30aeb4d34d49d2beda655ee6f19b2ad7f8
+MoGe: 74fbce054ebed49800de42d0ad0e83495065719a
+79a16621928c2bf0ed04659218c55c01075e950507f40bb3332fb4c873d3e1dc  /home/heven/fusion_model_cache/moge2-vits.pt
+173c7f0b2e0aaa02dc1eb2edd45f463b10521279dfbc87cb7fdb8727f51d2e0a  /home/heven/Trailer_autodrive/artifacts/ride_on_detector/ride_on_yolo11n.onnx
+DINOv3 Hugging Face anonymous probe: HTTP 401
+3.10.12 (main, Aug 31 2026, 10:18:17) [GCC 11.4.0]
+opencv 4.5.4 numpy 1.24.4 scipy 1.8.0 onnxruntime 1.20.1

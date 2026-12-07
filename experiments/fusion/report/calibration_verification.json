@@ -1,0 +1,21 @@
+{
+  "seed": 710,
+  "expected_scale": 2.4,
+  "fitted_scale": 2.399855743368698,
+  "expected_shift_m": [
+    0.25,
+    -0.43,
+    2.1
+  ],
+  "fitted_shift_m": [
+    0.249794297214476,
+    -0.42990253652605914,
+    2.100173674283198
+  ],
+  "holdout_p80_m": 0.012413597576113681,
+  "inliers": 64,
+  "degenerate": "rejected",
+  "exact_affine_projected_frames_fit": 59,
+  "exact_affine_projected_frames_rejected": 157,
+  "note": "Calibration mechanics only. Input XYZ constructed from known affine transform of beam geometry; no model inference or measured accuracy claim."
+}

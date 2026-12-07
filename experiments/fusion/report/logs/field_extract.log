@@ -1,0 +1,5 @@
+[INFO] [1796362330.845766956] [rosbag2_compression]: Decompressing experiments/fusion/runs/pilot/field_sensors/tmphhcg25sr/rosbag_mcap_0.mcap.zstd
+[INFO] [1796362332.890856564] [rosbag2_compression]: Decompressing experiments/fusion/runs/pilot/field_sensors/tmphhcg25sr/rosbag_mcap_1.mcap.zstd
+[INFO] [1796362334.661299954] [rosbag2_compression]: Decompressing experiments/fusion/runs/pilot/field_sensors/tmphhcg25sr/rosbag_mcap_2.mcap.zstd
+[INFO] [1796362336.918099352] [rosbag2_compression]: Decompressing experiments/fusion/runs/pilot/field_sensors/tmphhcg25sr/rosbag_mcap_3.mcap.zstd
+Saved 12 RGB/scan pairs from /home/heven/Trailer_autodrive/mvsim_slam_real/log/hand_push_20261201_184243/rosbag_mcap
