@@ -22,7 +22,7 @@ from .two_structure_gap import (PairConfig, PairObservation, camera_confirms_pai
                                 observe_two_structure_gap, recover_bay_rectangle, same_bay)
 load()
 from observed_stop import clear_pass_distance
-from tractor_parallel_parking_auto import AutoParking
+from tractor_parallel_parking_auto import MAP_FRAME_REASON, AutoParking
 from tractor_parking_clearance import PLANNER_HARD_CLEARANCE_M
 from tractor_parking_perception import planning_grid
 from tractor_trailer_model import wrap
@@ -614,12 +614,15 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
         elif self.field_auto and (self.current is None or abs(wrap(
                 self.current[3]-self.current[2])) >= math.radians(5.)):
             response.message = '자동 시험 시작 전 견인차와 트레일러를 일자로 정렬하세요'
+        elif self.field_auto and getattr(self.est, 'map_from_odom', None) is None:
+            response.message = '상태 추정기가 map→odom 기준을 보내지 않습니다 · 실차 스택을 다시 빌드하세요'
         elif not self.get_parameter('require_camera').value and not self.lidar_only_motion():
             response.message = ('LiDAR-only diagnostics cannot start automatic motion; '
                                 'launch with allow_lidar_only_motion:=true for the LiDAR-only test stage')
         else:
             if self.field_auto:
                 self.est.initial_pose = self.current[:3].copy()
+                self.map_frame = None
                 self.field_bay = self.field_inset = self.field_observation = None
                 self.observation_window = []
                 self.observation_hits = 0
@@ -685,6 +688,9 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
                 self.transition('EMERGENCY_STOP', 'calibrated camera/scan stream lost')
                 return
             super().tick_checked()
+            if self.field_auto and self.stage == 'EMERGENCY_STOP' and self.failure == MAP_FRAME_REASON:
+                # The base stopped for a map->odom step; a bay held in map is no longer valid.
+                self.field_bay = self.field_inset = self.field_observation = None
             if self.field_auto and self.state_lost_since is not None and self.stage not in (
                     'FAILED', 'EMERGENCY_STOP', 'PARKED'):
                 self.transition('EMERGENCY_STOP', 'live vehicle state lost; restart the test')

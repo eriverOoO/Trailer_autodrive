@@ -274,3 +274,10 @@ def test_fault_stop_is_never_shown_as_a_ready_or_planning_stop():
                 preview_state=None, stationary=False)
     text, _, alarm = core.manual_guidance_status(hold)
     assert text.startswith('밀기 중지') and alarm
+
+
+def test_field_stop_reasons_are_explained():
+    from tractor_parallel_parking_auto import MAP_FRAME_REASON
+    text, color = core.field_auto_status({'state': 'EMERGENCY_STOP', 'failure': MAP_FRAME_REASON}, True)
+    assert 'SLAM 지도 보정' in text and color == '#b03a2e'
+    assert 'SLAM 위치가 한 번에' in core.explain('SLAM local pose jump')[0]

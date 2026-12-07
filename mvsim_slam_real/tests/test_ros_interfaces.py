@@ -150,7 +150,8 @@ def test_slam_rear_axle_articulation_dynamic_state_and_loss(ros,tmp_path):
         def stamp(m,ns):m.header.stamp.sec=ns//10**9;m.header.stamp.nanosec=ns%10**9
         for i in range(13):
             m=Imu();m.header.frame_id='trailer_imu_link';stamp(m,now-120_000_000+i*10_000_000);m.angular_velocity_covariance[0]=.001;node.trailer_imu(m)
-        t=TransformStamped();t.header.frame_id='map';t.child_frame_id='base_footprint';stamp(t,now-20_000_000);t.transform.rotation.w=1.;node.buffer.set_transform(t,'offline fixture')
+        for parent,child in [('map','odom'),('odom','base_footprint')]:
+            t=TransformStamped();t.header.frame_id=parent;t.child_frame_id=child;stamp(t,now-20_000_000);t.transform.rotation.w=1.;node.buffer.set_transform(t,'offline fixture')
         m=LaserScan();m.header.frame_id='laser_frame';stamp(m,now);node.on_scan(m)
         p=PointCloud2();stamp(p,now);node.matched(p)
         grid=OccupancyGrid();grid.header.frame_id='map';stamp(grid,now);grid.info.width=10;grid.info.height=10;grid.info.resolution=.05;grid.info.origin.orientation.w=1.;grid.data=[100]+[0]*99;node.on_map(grid)
@@ -159,6 +160,34 @@ def test_slam_rear_axle_articulation_dynamic_state_and_loss(ros,tmp_path):
         state,ts=node.evaluate();assert np.allclose(state,[-.305,0.,0.,.1]) and ts==now-20_000_000
         node.tick();assert json.loads(node.pub.publish.call_args.args[0].data)['valid']
         node.imu_wall-=1.;node.tick();assert not json.loads(node.pub.publish.call_args.args[0].data)['valid']
+    finally:node.destroy_node()
+
+def test_map_correction_step_keeps_state_and_local_jump_does_not_latch(ros,tmp_path):
+    g=yaml.safe_load(GEOMETRY.read_text());g['initial_alignment_confirmed']=True;g['trailer_bias_confirmed']=True;g['initial_articulation_rad']=.1;f=tmp_path/'geometry.yaml';f.write_text(yaml.safe_dump(g))
+    node=StateEstimator(parameter_overrides=params(geometry_file=str(f)));node.pub=MagicMock()
+    try:
+        now=node.get_clock().now().nanoseconds
+        def stamp(m,ns):m.header.stamp.sec=ns//10**9;m.header.stamp.nanosec=ns%10**9
+        def edges(ns,mfo,local):
+            for (parent,child),(x,y,a) in zip([('map','odom'),('odom','base_footprint')],[mfo,local]):
+                t=TransformStamped();t.header.frame_id=parent;t.child_frame_id=child;stamp(t,ns);t.transform.translation.x=x;t.transform.translation.y=y;t.transform.rotation.z=math.sin(a/2);t.transform.rotation.w=math.cos(a/2);node.buffer.set_transform(t,'offline fixture')
+        for i in range(13):
+            m=Imu();m.header.frame_id='trailer_imu_link';stamp(m,now-120_000_000+i*10_000_000);m.angular_velocity_covariance[0]=.001;node.trailer_imu(m)
+        front=Imu();front.header.frame_id='tractor_imu_link';stamp(front,now);front.angular_velocity_covariance[0]=.001;node.tractor_imu(front)
+        m=LaserScan();m.header.frame_id='laser_frame';stamp(m,now);node.on_scan(m)
+        p=PointCloud2();stamp(p,now);node.matched(p)
+        grid=OccupancyGrid();grid.header.frame_id='map';stamp(grid,now);grid.info.width=10;grid.info.height=10;grid.info.resolution=.05;grid.info.origin.orientation.w=1.;grid.data=[100]+[0]*99;node.on_map(grid)
+        edges(now-80_000_000,(0.,0.,0.),(0.,0.,0.));state,_=node.evaluate()
+        assert state[3]-state[2]==pytest.approx(.1) and np.allclose(node.map_from_odom,[0.,0.,0.])
+        # Global SLAM correction: map->odom steps 0.5 m and 10 deg while the vehicle barely moves.
+        step=(.5,-.2,math.radians(10.));edges(now-60_000_000,step,(.01,0.,0.));state,_=node.evaluate()
+        assert state[2]==pytest.approx(step[2]) and state[3]-state[2]==pytest.approx(.1)
+        assert np.allclose(node.map_from_odom,step)
+        node.tick();j=json.loads(node.pub.publish.call_args.args[0].data);assert j['valid'] and np.allclose(j['map_from_odom'],step)
+        # A local (odom) jump is rejected once, then the next consistent sample recovers.
+        edges(now-40_000_000,step,(.40,0.,0.))
+        with pytest.raises(ValueError,match='SLAM local pose jump'):node.evaluate()
+        edges(now-20_000_000,step,(.41,0.,0.));state,_=node.evaluate();assert state[3]-state[2]==pytest.approx(.1)
     finally:node.destroy_node()
 
 def test_no_return_beams_accumulate_into_detection_and_local_map(ros):
@@ -195,9 +224,9 @@ def test_tf_buffer_preserves_publication_rate_for_coherent_pairing(ros):
             a.header=copy.deepcopy(a.header);a.header.frame_id='map'
             n.capture_tf(TFMessage(transforms=[a,b]))
         assert len(n.pose_history)==3
-        assert all(np.allclose(p,[2.695,0.,0.]) for _,p in n.pose_history)
+        assert all(np.allclose(e[1],[2.695,0.,0.]) and np.allclose(e[2],[1.695,0.,0.]) and np.allclose(e[3],[1.,0.,0.]) for e in n.pose_history)
         gyro_ns=base+7_000_000
-        available=[t for t,_ in n.pose_history if t<=gyro_ns and base+10_000_000-t<=30_000_000]
+        available=[e[0] for e in n.pose_history if e[0]<=gyro_ns and base+10_000_000-e[0]<=30_000_000]
         assert available[-1]==base+5_000_000
     finally:n.destroy_node()
 

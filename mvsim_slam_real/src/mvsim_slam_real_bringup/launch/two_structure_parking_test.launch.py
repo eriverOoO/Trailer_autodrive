@@ -85,17 +85,16 @@ def nodes(context):
     geometry_override = None
     controller_parameters = []
     if field_auto:
-        # Dec 4 field measurements: lowest measured duty (both directions), and
-        # the smaller of the two mechanical steering limits for the planner.
+        # Dec 4 field measurements: lowest measured duty (both directions). The steering
+        # limit comes from controller.yaml (step 7 wheel angles) in launch_nodes.
         geometry = yaml.safe_load(Path(value('geometry_file')).read_text())
         geometry.update(forward_velocity=.10, reverse_velocity=.10,
-                        maximum_steering_angle=min(geometry['maximum_steering_angle'], math.radians(12.2)),
                         steering_rate_limit=min(geometry['steering_rate_limit'], math.radians(20.)))
         path = Path(value('output_directory'))/'field_vehicle_geometry.yaml'
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(yaml.safe_dump(geometry))
         geometry_override = str(path)
-        controller_parameters = [{'drive_pwm': 35, 'left_steering_full_scale_deg': 14.2}]
+        controller_parameters = [{'drive_pwm': 35}]
         parameters.append({'field_auto': True, 'execute_parking': True, 'detection_only': False,
                            'search_speed': .10, 'parking_speed_factor': 2., 'parking_stop_policy': 'legacy',
                            'search_stop_on_unknown': True, 'beam_gap_filling': False,
@@ -103,7 +102,8 @@ def nodes(context):
     if base.enabled(context, 'start_stack'):
         actions = base.launch_nodes(context, parking_executable='two_structure_parking_test',
                                     parking_parameters=parameters, geometry_override=geometry_override,
-                                    controller_parameters=controller_parameters)
+                                    controller_parameters=controller_parameters,
+                                    local_slam_only=field_auto)
     else:
         share = Path(get_package_share_directory('mvsim_slam_real_bringup'))
         actions = [Node(package='real_parking', executable='two_structure_parking_test',

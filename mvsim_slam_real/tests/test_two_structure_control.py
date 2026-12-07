@@ -95,6 +95,59 @@ def test_field_auto_drives_only_with_a_clear_sweep_and_stops_for_confirmed_bay(n
     assert node.cmd.publish.call_args.args[0].linear.x == 0.
 
 
+@pytest.mark.parametrize('step', [(.05, 0., 0.), (0., 0., np.radians(1.))])
+def test_field_auto_stops_when_slam_moves_the_parking_frame(node, step):
+    node.field_auto = True
+    node.cmd = Mock()
+    node.streams_ready = node.camera_ready = node.stationary = lambda: True
+    node.current = np.zeros(4)
+    node.est.map_from_odom = None
+    response = node.start_search(Trigger.Request(), Trigger.Response())
+    assert not response.success and 'map→odom' in response.message
+    node.est.map_from_odom = np.array([1., 2., .3])
+    assert node.start_search(Trigger.Request(), Trigger.Response()).success
+    assert node.map_frame is None
+    node.stage = 'EXECUTE'
+    node.est.update = lambda calibrate=False: np.zeros(4)
+    node.est.map_from_odom = np.array([1., 2., .3])
+    assert not node.map_frame_moved()
+    node.est.map_from_odom = np.array([1.02, 2., .3+np.radians(.3)])
+    assert not node.map_frame_moved()
+    node.field_bay = PairObservation(target=Target(np.array([3., 2.]), 0., 3.3, 1.10))
+    node.est.map_from_odom = np.array([1., 2., .3])+np.array(step)
+    node.tick_checked()
+    assert node.stage == 'EMERGENCY_STOP' and 'map→odom' in node.failure
+    assert node.cmd.publish.call_args.args[0].linear.x == 0.
+    assert node.field_bay is None
+
+
+def test_field_auto_retakes_the_bay_inside_new_occupied_cells(node):
+    """Dec 1 failure: occupied cells appeared in a confirmed bay. Mode 6 keeps the pair and
+    re-takes a shorter bay clear of them, after two consecutive maps agree."""
+    from rclpy.parameter import Parameter
+    from tractor_parking_perception import planning_grid
+    node.set_parameters([Parameter('require_camera', value=False)])
+    data = np.zeros((260, 360), dtype=np.int8)
+    data[120:150, 70:103] = 100     # first parked structure, ends at x = 0.15 m
+    data[120:150, 177:210] = 100    # second parked structure, starts at x = 3.85 m
+    data[128:132, 170:174] = 100    # new 0.2 m object near the far end (x = 3.53-3.68 m)
+    grid = planning_grid(data, .05, [-5., -5., 0.], simulation_clearance=True)
+    cluster = lambda x0, x1: np.array([[x, y] for x in np.arange(x0, x1, .05) for y in (1.05, 1.3, 1.45)])
+    bay = Target(np.array([2., 1.5]), 0., 3.7, 1.1, 'bay')
+    node.field_bay = PairObservation(target=bay, components=(cluster(-1.45, .1), cluster(3.9, 5.45)))
+    lost = PairObservation(reason='occupied cells inside the bay')
+    first = node.recover_field_bay(grid, lost, (10, 0), [], 2.6, .91)
+    assert first.target is None and first.lidar_target is not None
+    second = node.recover_field_bay(grid, lost, (11, 0), [], 2.6, .91)
+    trimmed = second.target
+    assert trimmed is not None and 2.6 <= trimmed.length < 3.7
+    assert trimmed.center[0]+trimmed.length/2 < 3.525
+    blocked = data.copy(); blocked[128:132, 130:134] = 100   # object mid-bay: nothing long enough
+    node.field_inset = None
+    grid = planning_grid(blocked, .05, [-5., -5., 0.], simulation_clearance=True)
+    assert node.recover_field_bay(grid, lost, (12, 0), [], 2.6, .91).target is None
+
+
 def test_manual_handoff_requires_stop_and_enters_existing_settle_state(node):
     node.operation = 'manual'
     node.current = np.array([0., 0., 0., 0.])

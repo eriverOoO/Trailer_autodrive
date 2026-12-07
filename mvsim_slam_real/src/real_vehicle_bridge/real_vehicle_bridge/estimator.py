@@ -36,7 +36,7 @@ class StateEstimator(Node):
         if not 0<=self.free_range<=12:raise ValueError('no_return_free_range must be within 0..12 m')
         self.pending_scans=deque(maxlen=40);self.free_layer=None;self.occupied_cache=None
         self.buffer=Buffer();self.listener=TransformListener(self.buffer,self);self.dynamic=TransformBroadcaster(self)
-        self.imu_wall=0.;self.tractor_wall=0.;self.scan_wall=0.;self.match_wall=0.;self.match_stamp=0;self.scan=None;self.map=None;self.map_wall=0.;self.state=None;self.last_pose=None;self.last_pose_ns=0;self.pose_history=[];self.tf_packets={};self.pose_fault=None;self.error='waiting SLAM/IMU'
+        self.imu_wall=0.;self.tractor_wall=0.;self.scan_wall=0.;self.match_wall=0.;self.match_stamp=0;self.scan=None;self.map=None;self.map_wall=0.;self.state=None;self.last_pose=None;self.last_pose_ns=0;self.pose_history=[];self.tf_packets={};self.pose_fault=None;self.map_from_odom=None;self.error='waiting SLAM/IMU'
         self.pub=self.create_publisher(String,'/parking/state',100);self.status=self.create_publisher(String,'/tractor/localization/status',20)
         self.tracking_pub=self.create_publisher(RosPath,'/parking/tracking_path',10);self.tracking=RosPath();self.tracking.header.frame_id='map';self.tracking_stamp=0
         self.tractor_pose=self.create_publisher(PoseStamped,'/parking/tractor_slam_pose',20);self.trailer_pose=self.create_publisher(PoseStamped,'/parking/trailer_pose',20)
@@ -66,8 +66,9 @@ class StateEstimator(Node):
                 packet[key]=value
                 if len(packet)==2:
                     a=packet[('map','odom')];b=packet[('odom','base_footprint')];c,s=math.cos(a[2]),math.sin(a[2]);angle=math.atan2(math.sin(a[2]+b[2]),math.cos(a[2]+b[2]));center=np.array([a[0]+c*b[0]-s*b[1],a[1]+s*b[0]+c*b[1]]);pose=np.r_[self.vehicle.tractor_axle(center,angle),angle]
+                    local=np.r_[self.vehicle.tractor_axle(b[:2],b[2]),b[2]]
                     if not self.pose_history or stamp>self.pose_history[-1][0]:
-                        self.pose_history.append((stamp,pose));self.pose_history=self.pose_history[-1000:]
+                        self.pose_history.append((stamp,pose,local,a.copy()));self.pose_history=self.pose_history[-1000:]
             except ValueError as e:self.pose_fault=str(e)
         if len(self.tf_packets)>40:self.tf_packets={k:self.tf_packets[k] for k in sorted(self.tf_packets)[-20:]}
     def reset(self,request,response):
@@ -157,25 +158,41 @@ class StateEstimator(Node):
         if self.scan is None or wall-self.scan_wall>self.get_parameter('scan_timeout').value or not -.03<=(now-ns(self.scan.header.stamp))/1e9<=self.get_parameter('scan_timeout').value:raise ValueError('scan missing/stale')
         if wall-self.match_wall>self.get_parameter('scan_timeout').value or not -.03<=(now-self.match_stamp)/1e9<=self.get_parameter('scan_timeout').value:raise ValueError('Cartographer actual scan matching missing/stale')
         if self.map is None or wall-self.map_wall>self.get_parameter('map_timeout').value or not any(v>=50 for v in self.map.data):raise ValueError('SLAM map unavailable')
-        tf=self.buffer.lookup_transform('map','base_footprint',Time());stamp=ns(tf.header.stamp)
+        # Continuity is judged on odom->base_footprint (Cartographer local SLAM). A map->odom
+        # step is a global correction, not vehicle motion; consumers see it in map_from_odom.
+        tf=self.buffer.lookup_transform('odom','base_footprint',Time());stamp=ns(tf.header.stamp)
         if not -.03<=(now-stamp)/1e9<=self.get_parameter('pose_timeout').value:raise ValueError('SLAM pose stale')
-        theta=yaw(tf.transform.rotation);xy=self.vehicle.tractor_axle([tf.transform.translation.x,tf.transform.translation.y],theta);pose=np.r_[xy,theta]
-        if not np.isfinite(pose).all():raise ValueError('nonfinite SLAM pose')
+        theta=yaw(tf.transform.rotation);xy=self.vehicle.tractor_axle([tf.transform.translation.x,tf.transform.translation.y],theta);local=np.r_[xy,theta]
+        if not np.isfinite(local).all():raise ValueError('nonfinite SLAM pose')
         if stamp>self.last_pose_ns:
-            if self.last_pose is not None:
-                dt=(stamp-self.last_pose_ns)/1e9;dp=np.linalg.norm(pose[:2]-self.last_pose[:2]);da=abs(math.atan2(math.sin(theta-self.last_pose[2]),math.cos(theta-self.last_pose[2])))
-                if dp>.15 or da>math.radians(5):raise ValueError('SLAM pose jump')
+            previous=self.last_pose;self.last_pose=local.copy();previous_ns,self.last_pose_ns=self.last_pose_ns,stamp
+            if previous is not None:
+                dt=(stamp-previous_ns)/1e9;dp=np.linalg.norm(local[:2]-previous[:2]);da=abs(math.atan2(math.sin(theta-previous[2]),math.cos(theta-previous[2])))
+                # Raised once: the reference already follows the new pose, so this never latches.
+                if dp>.15 or da>math.radians(5):raise ValueError('SLAM local pose jump')
                 self.measured_speed=float(dp/max(dt,1e-9))
-            self.last_pose=pose.copy();self.last_pose_ns=stamp;self.pose_history.append((stamp,pose.copy()));self.pose_history=self.pose_history[-1000:]
         elif stamp<self.last_pose_ns:raise ValueError('SLAM clock reversed')
+        # Fallback pairing source when /tf delivery was missed: map->odom at the same stamp.
+        m=None
+        if not self.pose_history or stamp>self.pose_history[-1][0]:
+            try:m=self.buffer.lookup_transform('map','odom',Time(nanoseconds=stamp))
+            except TransformException:m=None  # capture_tf may still hold a pairable sample
+        if m is not None:
+            mfo=np.array([m.transform.translation.x,m.transform.translation.y,yaw(m.transform.rotation)])
+            b=np.array([tf.transform.translation.x,tf.transform.translation.y,theta]);c,s=math.cos(mfo[2]),math.sin(mfo[2]);angle=math.atan2(math.sin(mfo[2]+theta),math.cos(mfo[2]+theta))
+            center=np.array([mfo[0]+c*b[0]-s*b[1],mfo[1]+s*b[0]+c*b[1]]);self.pose_history.append((stamp,np.r_[self.vehicle.tractor_axle(center,angle),angle],local.copy(),mfo));self.pose_history=self.pose_history[-1000:]
         # Final B coherent pairing: choose actual buffered pose covered by gyro, within 30ms.
-        choices=[(t,p) for t,p in self.pose_history if self.gyro.last_ns is not None and t<=self.gyro.last_ns and 0<=stamp-t<=30_000_000]
+        choices=[e for e in self.pose_history if self.gyro.last_ns is not None and e[0]<=self.gyro.last_ns and 0<=stamp-e[0]<=30_000_000]
         if not choices:raise ValueError(f'gyro/SLAM timestamp pairing unavailable; pose={stamp}, gyro={self.gyro.last_ns}, lag_ms={(stamp-self.gyro.last_ns)/1e6 if self.gyro.last_ns else None}, buffered={len(self.pose_history)}')
-        stamp,pose=choices[-1]
-        if not self.gyro.initialize(stamp,pose[2]+self.initial_phi):raise ValueError('waiting gyro anchor')
-        ty=self.gyro.at(stamp)
-        if ty is None:raise ValueError('gyro/SLAM integration interval unavailable')
-        if abs(math.atan2(math.sin(ty-pose[2]),math.cos(ty-pose[2])))>=math.radians(35):raise ValueError('articulation emergency limit')
+        stamp,pose,local,mfo=choices[-1][:4]
+        # The gyro integrates in the local (odom) frame; a map->odom rotation step must not
+        # change the articulation, so the trailer yaw is re-expressed with this sample's mfo.
+        if not self.gyro.initialize(stamp,local[2]+self.initial_phi):raise ValueError('waiting gyro anchor')
+        ty_local=self.gyro.at(stamp)
+        if ty_local is None:raise ValueError('gyro/SLAM integration interval unavailable')
+        if abs(math.atan2(math.sin(ty_local-local[2]),math.cos(ty_local-local[2])))>=math.radians(35):raise ValueError('articulation emergency limit')
+        ty=math.atan2(math.sin(ty_local+mfo[2]),math.cos(ty_local+mfo[2]))
+        self.map_from_odom=mfo
         return np.r_[pose,ty],stamp
     def pose_message(self,xy,angle,stamp):
         m=PoseStamped();m.header.frame_id='map';m.header.stamp.sec=stamp//10**9;m.header.stamp.nanosec=stamp%10**9;m.pose.position.x=float(xy[0]);m.pose.position.y=float(xy[1]);m.pose.orientation.z=math.sin(angle/2);m.pose.orientation.w=math.cos(angle/2);return m
@@ -184,7 +201,7 @@ class StateEstimator(Node):
         try:state,stamp=self.evaluate();self.error=''
         except (ValueError,TransformException) as e:self.error=str(e)
         self.state=state
-        publish_json(self.pub,{'valid':state is not None,'state':state.tolist() if state is not None else None,'stamp_ns':stamp,'reason':self.error,'tractor_source':'Cartographer rear axle','trailer_source':'Final B gyro integration','articulation_rad':float(math.atan2(math.sin(state[3]-state[2]),math.cos(state[3]-state[2]))) if state is not None else None})
+        publish_json(self.pub,{'valid':state is not None,'state':state.tolist() if state is not None else None,'stamp_ns':stamp,'reason':self.error,'tractor_source':'Cartographer rear axle','trailer_source':'Final B gyro integration','articulation_rad':float(math.atan2(math.sin(state[3]-state[2]),math.cos(state[3]-state[2]))) if state is not None else None,'map_from_odom':[float(v) for v in self.map_from_odom] if state is not None and self.map_from_odom is not None else None})
         publish_json(self.status,{'initialized':state is not None,'source':'Cartographer+trailerGyro','error':self.error})
         if state is not None:
             self.tractor_pose.publish(self.pose_message(state[:2],state[2],stamp))

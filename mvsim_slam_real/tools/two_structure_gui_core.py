@@ -285,6 +285,10 @@ def launch_shell(workspace, arguments):
 
 # (regex, 설명, 확인할 것) — first match wins. Patterns follow the exact strings in the code.
 EXPLANATIONS = [
+    (r'SLAM map correction moved the parking frame', 'SLAM 지도 보정으로 주차 기준 좌표가 움직여 정지했습니다',
+     '테스트를 다시 시작하세요. 반복되면 /tf를 녹화해 map→odom 변화를 확인합니다.'),
+    (r'SLAM local pose jump', 'SLAM 위치가 한 번에 크게 튀어 정지했습니다',
+     '테스트를 다시 시작하세요. 반복되면 LiDAR 가림이나 빠른 회전을 확인합니다.'),
     (r'pair confirmed; depth unobserved', '두 구조물 간격 확인 · 안쪽 깊이 일부 미관측',
      '계획기가 관측된 공간에서 진입 경로를 확인합니다.'),
     (r'two structures and observed free interior confirmed', '두 구조물과 공간 내부 확인 완료 (카메라 확인 포함)', ''),

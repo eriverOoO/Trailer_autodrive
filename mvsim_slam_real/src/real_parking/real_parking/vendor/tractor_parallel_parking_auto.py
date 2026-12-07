@@ -54,6 +54,8 @@ FINAL_CORRECTION_MAX_LATERAL_M = .08
 FINAL_CORRECTION_MAX_ALONG_M = .60
 
 
+MAP_FRAME_REASON='SLAM map correction moved the parking frame (map→odom); restart the test'
+
 class AutoParking(Node):
     parking_goal_offsets=((.4,.1),(0.,0.),(.2,0.),(.4,-.1),(.6,0.))
 
@@ -98,7 +100,7 @@ class AutoParking(Node):
         self.goal_shift=0.
         self.goal_lateral_shift=0.
         self.final_corrections=0
-        self.state_lost_since=None
+        self.state_lost_since=None;self.map_frame=None
         self.articulation_recoveries=0;self.recovering=False
         self.local_status_wall=0.;self.last_observation=None;self.observation_hits=0
         self.observation_stamp=None;self.observation_window=[]
@@ -511,11 +513,26 @@ class AutoParking(Node):
             self.send(0,0);self.transition('FAILED',f'{type(exc).__name__}: {exc}')
             self.get_logger().error(str(exc))
 
+    def map_frame_moved(self,translation=.03,angle=math.radians(.5)):
+        """True once map->odom differs from its value when this run localized.
+
+        Motor runs use Cartographer without global optimization, so map->odom should
+        stay fixed. The first value after WAIT_FOR_LOCALIZATION becomes the reference;
+        a missing value (older estimator, state loss) is left to the state checks.
+        """
+        current=getattr(self.est,'map_from_odom',None)
+        if current is None:return False
+        current=np.asarray(current,dtype=float)
+        if self.map_frame is None:self.map_frame=current.copy();return False
+        delta=current-self.map_frame
+        return bool(np.hypot(delta[0],delta[1])>translation or abs(wrap(delta[2]))>angle)
+
     def tick_checked(self):
         if self.stage in ('FAILED','EMERGENCY_STOP','PARKED'):
             self.send(0,0);self.publish_status();return
         now=time.monotonic()
         if self.stage=='WAIT_FOR_LOCALIZATION':
+            self.map_frame=None
             if (self.map_msg is None or self.map_msg.header.frame_id!='local_map' or
                 self.footprints is None or self.est.pose() is None or
                 now-self.scan_wall>1. or
@@ -539,6 +556,10 @@ class AutoParking(Node):
             self.get_logger().info(f'[STATE_LOSS_RESUMED] after {now-self.state_lost_since:.3f}s')
             self.state_lost_since=None
         self.current=s
+        if self.map_frame_moved():
+            # Bay, plan and tracked path are held in map; a global SLAM correction
+            # (map->odom step) moves them relative to the vehicle, so stop.
+            self.send(0,0);self.transition('EMERGENCY_STOP',MAP_FRAME_REASON);return
         phi=abs(wrap(s[3]-s[2]));self.max_phi=max(self.max_phi,phi)
         if phi>=math.radians(float(self.get_parameter('emergency_angle_deg').value)):
             self.send(0,0);self.transition('EMERGENCY_STOP','articulation hard safety limit');return
