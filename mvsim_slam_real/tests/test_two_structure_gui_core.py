@@ -42,6 +42,7 @@ def test_five_modes_select_sensors_motion_and_execution(mode, camera, manual, ex
     assert ('arduino_port' in values) == (not manual)
     assert (values.get('search_steer_limit_deg') == '0.0') == (not manual)
     assert (values['execute_parking'] == 'true') == execute
+    assert (values.get('field_auto') == 'true') == (mode == 'camera_full')
     assert (values['require_camera'] == 'true') == camera
     if camera:
         assert values['camera_path'] == '/dev/video0' and values['calibration_file'] == '/c.json'

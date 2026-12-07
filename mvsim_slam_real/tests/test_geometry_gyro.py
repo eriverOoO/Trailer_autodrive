@@ -9,20 +9,20 @@ W=Path(__file__).resolve().parents[1]
 def test_reference_points_and_equal_footprints():
     g=VehicleGeometry(W/'src/mvsim_slam_real_bringup/config/vehicle_geometry.yaml');p0,p1=g.polygons()
     assert np.allclose(np.ptp(p0,axis=0),[.99,.55]);assert np.allclose(np.ptp(p1,axis=0),[.99,.55])
-    assert np.allclose(g.tractor_axle([0,0],math.pi/2),[0,-.305])
-    a=g.trailer_center([-.305,0,0,0]);b=g.trailer_center([-.305,0,0,math.pi/2])
+    assert np.allclose(g.tractor_axle([0,0],math.pi/2),[0,-.275])
+    a=g.trailer_center([-.275,0,0,0]);b=g.trailer_center([-.275,0,0,math.pi/2])
     assert np.allclose(a,[-1.2,0]);assert np.allclose(b,[-.645,-.555])
 
 def test_measured_hinge_gap_and_overall_length():
     g=VehicleGeometry(W/'src/mvsim_slam_real_bringup/config/vehicle_geometry.yaml')
     p0,p1=g.polygons()
     # Both rectangles in tractor-centre coordinates at straight alignment.
-    p0=p0+[-.305,0]
+    p0=p0+g.values['tractor_rear_axle_position'][:2]
     p1=p1+[g.values['hitch_position'][0],0]
     hinge=g.values['hitch_position'][0]
-    assert g.values['tractor_rear_axle_position'][0]-p0[:,0].min() == pytest.approx(.19)
+    assert g.values['tractor_rear_axle_position'][0]-p0[:,0].min() == pytest.approx(.22)
     assert g.values['tractor_steering_axis'][0]-g.values['tractor_rear_axle_position'][0] == pytest.approx(.55)
-    assert g.hitch_offset == pytest.approx(.34)
+    assert g.hitch_offset == pytest.approx(.37)
     assert g.values['trailer_axle_position'][0] + .99/2 == pytest.approx(.19)
     assert g.values['hitch_to_axle_distance'] == pytest.approx(.86)
     assert p0[:,0].min()-hinge == pytest.approx(.15)

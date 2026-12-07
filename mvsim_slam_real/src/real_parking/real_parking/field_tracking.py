@@ -51,7 +51,8 @@ def refine_field_path(path, geometry, speed, rate, initial_steering):
     def errors(commands):
         diff = rollout(commands)-refs[:, None, :]
         shape = (diff*np.array([3., 4., 1.1, 1.3])).transpose(1, 0, 2).reshape(commands.shape[1], -1)
-        return np.column_stack((shape, diff[-1]*[18., 30., 12., 18.],
+        # Leave heading margin for steering quantization at the parked pose.
+        return np.column_stack((shape, diff[-1]*[18., 30., 36., 36.],
                                 (commands.T-nominal)*.5)).T
 
     epsilon = 1e-5

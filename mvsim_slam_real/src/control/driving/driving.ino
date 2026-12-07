@@ -31,6 +31,9 @@ int left_speed = 0, right_speed = 0;
 // 명령 주기 제한 변수
 unsigned long lastCommandTime = 0; // 마지막 명령 처리 시간
 const unsigned int COMMAND_INTERVAL = 50; // 명령 처리 간 최소 대기 시간(ms)
+const unsigned long COMMAND_TIMEOUT_MS = 300;
+unsigned long lastReceivedCommandTime = 0;
+bool commandReceived = false;
 
 // 함수 선언
 void steerRight();
@@ -55,12 +58,19 @@ void setup() {
 }
 
 void loop() {
-    // 현재 시간 가져오기
-    unsigned long currentTime = millis();
-
     // 직렬 데이터 처리
     while (Serial.available() > 0) {
         processIncomingByte(Serial.read());
+    }
+
+    const unsigned long currentTime = millis();
+    if (!commandReceived || currentTime - lastReceivedCommandTime >= COMMAND_TIMEOUT_MS) {
+        commandReceived = false;
+        left_speed = right_speed = 0;
+        maintainSteering();
+        setLeftMotorSpeed(0);
+        setRightMotorSpeed(0);
+        return;
     }
 
     // 일정 시간 간격으로만 제어 명령 실행
@@ -128,12 +138,16 @@ void setRightMotorSpeed(int speed) {
 void processIncomingByte(const byte inByte) {
     static char input_line[MAX_INPUT];
     static unsigned int input_pos = 0;
+    static bool overflow = false;
 
     switch (inByte) {
         case '\n':
-            input_line[input_pos] = 0; // 종료 문자 추가
-            processData(input_line);  // 데이터 처리
+            if (!overflow) {
+                input_line[input_pos] = 0;
+                processData(input_line);
+            }
             input_pos = 0; // 버퍼 초기화
+            overflow = false;
             break;
 
         case '\r':
@@ -142,6 +156,8 @@ void processIncomingByte(const byte inByte) {
         default:
             if (input_pos < (MAX_INPUT - 1)) {
                 input_line[input_pos++] = inByte;
+            } else {
+                overflow = true;
             }
             break;
     }
@@ -158,20 +174,25 @@ void processData(const char *data) {
         else if (data[i] == 'r') rIndex = i;
     }
 
-    if (sIndex != -1 && lIndex != -1 && rIndex != -1) {
-        int newAngle = atoi(data + sIndex + 1);
-        int newLeftSpeed = atoi(data + lIndex + 1);
-        int newRightSpeed = atoi(data + rIndex + 1);
-
-        // 명령 값 업데이트 (중복 명령 무시)
-        if (newAngle != angle || newLeftSpeed != left_speed || newRightSpeed != right_speed) {
-            angle = newAngle;
-            left_speed = newLeftSpeed;
-            right_speed = newRightSpeed;
-
-            // 조향 값 제한
-            if (angle > MAX_STEERING_STEP) angle = MAX_STEERING_STEP;
-            else if (angle < -MAX_STEERING_STEP) angle = -MAX_STEERING_STEP;
-        }
+    if (sIndex != 0 || lIndex <= 1 || rIndex <= lIndex + 1) {
+        return;
     }
+    char *end;
+    const long newAngle = strtol(data + sIndex + 1, &end, 10);
+    if (end != data + lIndex || newAngle < -MAX_STEERING_STEP || newAngle > MAX_STEERING_STEP) {
+        return;
+    }
+    const long newLeftSpeed = strtol(data + lIndex + 1, &end, 10);
+    if (end != data + rIndex || newLeftSpeed < -255 || newLeftSpeed > 255) {
+        return;
+    }
+    const long newRightSpeed = strtol(data + rIndex + 1, &end, 10);
+    if (end == data + rIndex + 1 || *end != '\0' || newRightSpeed < -255 || newRightSpeed > 255) {
+        return;
+    }
+    angle = newAngle;
+    left_speed = newLeftSpeed;
+    right_speed = newRightSpeed;
+    lastReceivedCommandTime = millis();
+    commandReceived = true;
 }

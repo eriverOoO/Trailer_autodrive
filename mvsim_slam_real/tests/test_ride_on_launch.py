@@ -1,10 +1,12 @@
 """Check that camera parking selects the learned backend and its isolated Python."""
 import importlib.util
+import math
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+import yaml
 from launch import LaunchContext
 
 W=Path(__file__).resolve().parents[1]
@@ -125,3 +127,42 @@ def test_survey_camera_aid_can_launch_without_a_camera_file(monkeypatch):
     survey,=mod.nodes(ctx)
     assert survey['parameters'][0]['use_camera'] is True
     assert survey['parameters'][0]['require_camera'] is False
+
+
+def test_field_parking_routes_only_calibrated_motor_mode_to_arduino(monkeypatch, tmp_path):
+    mod = module('two_structure_parking_test')
+    base = SimpleNamespace(enabled=lambda ctx, name: ctx.launch_configurations.get(name) == 'true',
+                           launch_nodes=Mock(side_effect=lambda *args, **kwargs: []))
+    monkeypatch.setattr(mod, 'base_launch', lambda: base)
+    monkeypatch.setattr(mod, 'camera_diagnostic', lambda *args, **kwargs: 'camera diagnostic')
+    calibration = tmp_path/'measured.json'
+    calibration.write_text('{}')
+    geometry = W/'src/mvsim_slam_real_bringup/config/vehicle_geometry.yaml'
+    ctx = context(field_auto='true', enable_actuation='true', require_camera='true',
+                  calibration_file=str(calibration), enable_camera_diagnostic='true',
+                  start_stack='true', enable_lidar='true', enable_slam='true',
+                  enable_tractor_imu='true', enable_trailer_imu='true',
+                  geometry_file=str(geometry), output_directory=str(tmp_path),
+                  camera_path='', detector_backend='auto', detector_confidence='.65',
+                  test_params_file='/test.yaml', slot_width='', execute_parking='true',
+                  search_steer_limit_deg='0.0', allow_lidar_only_motion='false',
+                  manual_survey='false')
+    assert mod.nodes(ctx) == ['camera diagnostic']
+    kwargs = base.launch_nodes.call_args.kwargs
+    assert kwargs['command_remappings'] == []
+    assert kwargs['parking_parameters'][-1]['field_auto'] is True
+    assert kwargs['controller_parameters'] == [{'drive_pwm': 35, 'left_steering_full_scale_deg': 14.2}]
+    limits = yaml.safe_load(Path(kwargs['geometry_override']).read_text())
+    assert limits['maximum_steering_angle'] == pytest.approx(math.radians(12.2))
+    assert limits['forward_velocity'] == limits['reverse_velocity'] == .10
+
+    ctx.launch_configurations['calibration_file'] = ''
+    with pytest.raises(RuntimeError, match='calibration_file'):
+        mod.nodes(ctx)
+    ctx.launch_configurations.update(require_camera='false', enable_camera_diagnostic='false')
+    with pytest.raises(RuntimeError, match='cannot enable actuation'):
+        mod.nodes(ctx)
+    ctx.launch_configurations['enable_actuation'] = 'false'
+    assert mod.nodes(ctx) == []
+    assert ('/topic_control_signal', '/parking/field_test/blocked_motor_output') in (
+        base.launch_nodes.call_args.kwargs['command_remappings'])

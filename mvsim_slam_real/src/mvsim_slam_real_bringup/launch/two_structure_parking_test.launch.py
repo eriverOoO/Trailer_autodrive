@@ -27,16 +27,17 @@ def nodes(context):
     value = lambda name: LaunchConfiguration(name).perform(context)
     survey = base.enabled(context, 'survey_only')
     field_auto = base.enabled(context, 'field_auto')
+    actuation = base.enabled(context, 'enable_actuation')
     require_camera = (not survey if value('require_camera') == 'auto'
                       else base.enabled(context, 'require_camera'))
-    if survey and base.enabled(context, 'enable_actuation'):
+    if survey and actuation:
         raise RuntimeError('survey_only cannot enable actuation')
     if field_auto and (survey or base.enabled(context, 'manual_survey') or not base.enabled(context, 'start_stack')
                        or not all(base.enabled(context, name) for name in
                                   ('enable_tractor_imu', 'enable_trailer_imu', 'enable_lidar', 'enable_slam'))):
         raise RuntimeError('field_auto requires the full LiDAR/SLAM and dual-IMU automatic stack')
-    if field_auto and base.enabled(context, 'enable_actuation'):
-        raise RuntimeError('field_auto is a dry run and cannot enable actuation')
+    if field_auto and actuation and not require_camera:
+        raise RuntimeError('LiDAR-only automatic parking validation cannot enable actuation')
     if base.enabled(context, 'enable_vision'):
         raise RuntimeError('Use this test camera_path/image_topic, not the legacy enable_vision launch')
     camera_aid = survey and base.enabled(context, 'survey_camera_aid')
@@ -45,6 +46,8 @@ def nodes(context):
     vision_enabled = diagnostic and (not survey or require_camera or (camera_aid and has_calibration))
     if not survey and not vision_enabled and require_camera:
         raise RuntimeError('require_camera needs enable_camera_diagnostic')
+    if field_auto and actuation and not has_calibration:
+        raise RuntimeError('Automatic motor parking requires a measured camera–LiDAR calibration_file')
     if survey and diagnostic and require_camera and not has_calibration:
         raise RuntimeError('Camera–LiDAR hand-push requires a measured calibration_file')
     if vision_enabled and value('camera_path') and base.enabled(context, 'development_mode'):
@@ -96,8 +99,9 @@ def nodes(context):
         path.write_text(yaml.safe_dump(geometry))
         geometry_override = str(path)
         controller_parameters = [{'drive_pwm': 35, 'left_steering_full_scale_deg': 14.2}]
-        command_remappings = [('/parking/request_cmd_vel', '/parking/field_test/request_cmd_vel'),
-                              ('/topic_control_signal', '/parking/field_test/blocked_motor_output')]
+        if not actuation:
+            command_remappings = [('/parking/request_cmd_vel', '/parking/field_test/request_cmd_vel'),
+                                  ('/topic_control_signal', '/parking/field_test/blocked_motor_output')]
         parameters.append({'field_auto': True, 'execute_parking': True, 'detection_only': False,
                            'search_speed': .10, 'parking_speed_factor': 2., 'parking_stop_policy': 'legacy',
                            'search_stop_on_unknown': True, 'beam_gap_filling': False,

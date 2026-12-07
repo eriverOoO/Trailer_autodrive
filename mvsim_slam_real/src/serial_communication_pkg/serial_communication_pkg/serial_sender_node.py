@@ -38,12 +38,12 @@ class SerialSenderNode(Node):
 
   def _connect_serial(self):
     try:
-      self.ser = serial.Serial(self.port, 115200, timeout=1)
+      self.ser = serial.Serial(self.port, 115200, timeout=1, write_timeout=0.2)
       time.sleep(1)
       self.get_logger().info(f'Connected to serial device: {self.port}')
     except serial.SerialException as exc:
       self.ser = None
-      self.get_logger().warning(f'Could not open serial port {self.port}: {exc}')
+      raise RuntimeError(f'Could not open serial port {self.port}: {exc}') from exc
 
   def data_callback(self, msg):
     if self.ser is None:

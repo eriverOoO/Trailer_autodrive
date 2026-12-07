@@ -224,7 +224,7 @@ class TestWindow:
         self.guidance_link_fault = False
         if self.ros is not None:
             self.ros.latest.pop('manual_guidance', None)
-            if self.running_mode() == 'lidar_field_auto':
+            if core.MODES[self.running_mode()][1].get('field_auto') == 'true':
                 self.ros.latest.pop('status', None)
         for widget, idle_state in self.setting_widgets:
             widget.configure(state='disabled' if running else idle_state)
@@ -291,7 +291,8 @@ class TestWindow:
             messagebox.showerror('ROS_DOMAIN_ID 변경됨', '창을 닫고 다시 열어야 새 ROS_DOMAIN_ID가 적용됩니다.')
             self.save(settings)
             return
-        if (settings['mode'] == 'lidar_field_auto' and self.ros is not None
+        launch_settings = dict(argument.split(':=', 1) for argument in arguments)
+        if (launch_settings.get('field_auto') == 'true' and self.ros is not None
                 and self.ros.motion_source_running()):
             messagebox.showerror('다른 테스트 실행 중', '같은 ROS 도메인의 기존 주차·모터 노드를 먼저 종료하세요.')
             return
@@ -299,7 +300,6 @@ class TestWindow:
                 '이미 실행 중', '같은 ROS 도메인에 테스트 노드가 이미 있습니다(다른 터미널/창).\n'
                 '중복 실행하면 오동작합니다. 그래도 실행할까요?'):
             return
-        launch_settings = dict(argument.split(':=', 1) for argument in arguments)
         devices = (launch_settings.get(key, '') for key in
                    ('lidar_port', 'tractor_imu_port', 'trailer_imu_port', 'arduino_port', 'camera_path'))
         missing = [port for port in devices if port.startswith('/dev/') and not os.path.exists(port)]
@@ -516,11 +516,13 @@ class TestWindow:
         self.append('[정지 알림 시험 · 소리가 들리는지 확인하세요. 차량 명령은 보내지 않습니다.]')
 
     def update_manual_guidance(self):
-        if self.process_kind != 'sequence' and self.running_mode() == 'lidar_field_auto':
+        mode = self.running_mode()
+        if self.process_kind != 'sequence' and core.MODES[mode][1].get('field_auto') == 'true':
             status = self.fresh('status', 3.5) if self.ui_running and self.ros is not None else None
             if status and not status.get('field_auto'):
                 status = None
-            text, color = core.field_auto_status(status)
+            text, color = core.field_auto_status(
+                status, actuation=bool((self.running_settings or {}).get('enable_actuation')))
             self.manual_alert.configure(text=text, bg=color)
             return
         now = time.monotonic()

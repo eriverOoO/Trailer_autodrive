@@ -2,7 +2,7 @@
 from pathlib import Path
 import os,datetime,yaml
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument,OpaqueFunction,SetEnvironmentVariable,LogInfo
+from launch.actions import DeclareLaunchArgument,OpaqueFunction,SetEnvironmentVariable,LogInfo,Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from ament_index_python.packages import get_package_share_directory
@@ -37,7 +37,10 @@ def launch_nodes(context, parking_executable='auto_parking', parking_parameters=
         lua='reference_imu_optional.lua' if fusion else 'reference_lidar_only.lua'
         nodes += [Node(package='cartographer_ros',executable='cartographer_node',name='cartographer_node',parameters=[str(c/'slam.yaml')],arguments=['-configuration_directory',str(c),'-configuration_basename',lua],remappings=[('scan','/scan'),('imu','/tractor/imu/data')],output='screen'),Node(package='cartographer_ros',executable='cartographer_occupancy_grid_node',name='cartographer_occupancy_grid_node',parameters=[str(c/'slam.yaml')],arguments=['-resolution','0.05','-publish_period_sec','1.0'],output='screen')]
     nodes.append(Node(package='real_parking',executable=parking_executable,parameters=[str(c/'parking.yaml'),*parking_parameters,{'world_file':geometry,'blocked_debug_directory':str(output)}],remappings=command_remappings,output='screen'))
-    if act:nodes.append(Node(package='serial_communication_pkg',executable='serial_sender_node',parameters=[{'port':ports['arduino_port'],'sub_topic':'/topic_control_signal'}],output='screen'))
+    if act:
+        nodes.append(Node(package='serial_communication_pkg', executable='serial_sender_node',
+                          parameters=[{'port': ports['arduino_port'], 'sub_topic': '/topic_control_signal'}],
+                          output='screen', on_exit=Shutdown(reason='Arduino motor sender stopped')))
     if enabled(context,'enable_rviz'):nodes.append(Node(package='rviz2',executable='rviz2',arguments=['-d',str(share/'rviz/real_parking.rviz')],output='screen'))
     if enabled(context,'enable_vision'):
         from launch.actions import IncludeLaunchDescription

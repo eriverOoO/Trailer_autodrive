@@ -268,7 +268,7 @@ def test_hand_push_stop_cue_uses_the_trailer_rear_and_publishes_immediately(node
     assert node.pair_stop_remaining(observation) is None
     node.observation_hits = 3
     remaining = node.pair_stop_remaining(observation)
-    assert remaining == pytest.approx(1.15)
+    assert remaining == pytest.approx(1.18)
     node.publish_status = Mock()
     node.publish_hand_push_status(remaining)
     node.publish_status.assert_called_with(force=True)
@@ -276,7 +276,7 @@ def test_hand_push_stop_cue_uses_the_trailer_rear_and_publishes_immediately(node
     node.publish_status.assert_called_with(force=False)
     node.current[0] = 9.20
     remaining = node.pair_stop_remaining(observation)
-    assert remaining == pytest.approx(-.05)
+    assert remaining == pytest.approx(-.02)
     node.publish_hand_push_status(remaining)
     node.publish_status.assert_called_with(force=True)
     node.publish_hand_push_status()

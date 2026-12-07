@@ -26,7 +26,7 @@ MODES = {
     'camera_auto': ('4. LiDAR+카메라 · 자동 직진·정지 → 계획',
                     {'require_camera': 'true', 'execute_parking': 'false'}),
     'camera_full': ('5. LiDAR+카메라 · 자동 탐색 → 실제 주차',
-                    {'require_camera': 'true', 'execute_parking': 'true'}),
+                    {'require_camera': 'true', 'field_auto': 'true', 'execute_parking': 'true'}),
     'lidar_field_auto': ('6. LiDAR + IMU · 자동 주차 검증 (모터 OFF)',
                          {'require_camera': 'false', 'field_auto': 'true', 'execute_parking': 'true'}),
 }
@@ -105,9 +105,9 @@ def guidance_link_lost(packet, receipt_age, stamp_age):
                 and (not -.03 <= stamp_age <= 1. or receipt_age > 1.))
 
 
-def field_auto_status(packet):
+def field_auto_status(packet, *, actuation=False):
     stages = {'WAIT_FOR_LOCALIZATION': 'SLAM과 두 IMU 확인 중',
-              'WAIT_FOR_START_COMMAND': '차량 정지 · 자동 주차 검증 시작 대기',
+              'WAIT_FOR_START_COMMAND': '차량 정지 · 시작 대기',
               'CALIBRATE_TRAILER': '트레일러 위치 확인 중',
               'SEARCH_FORWARD': '저속 직진 · 주차 공간 탐색',
               'FIRST_OBSTACLE_SEEN': '저속 직진 · 첫 번째 차량 확인',
@@ -129,7 +129,8 @@ def field_auto_status(packet):
         return text+('\n'+reason if reason else ''), '#b03a2e'
     if packet and packet.get('field_hold'):
         text = '차량 정지 · 확정 칸 또는 정지 위치 재확인 중'
-    text = '모터 출력 꺼짐 · '+text
+    if not actuation:
+        text = '모터 출력 꺼짐 · '+text
     color = '#8c5900' if packet and packet.get('field_hold') else '#1e6b50' if stage == 'PARKED' else '#245579'
     return text, color
 
