@@ -530,7 +530,7 @@ def observe_two_structure_gap(grid, road_pose, config=PairConfig(), *,
         result = min(choices, key=lambda obs: (not obs.lidar_target.depth_observed, distance(obs)))
         if survey:
             # Camera evidence breaks ties between nearby, equally observed bays.
-            # camera_aid_tie_break is off once mode 6 holds a bay, so later sightings cannot
+            # camera_aid_tie_break is off once auto parking holds a bay, so later sightings cannot
             # switch the choice away from it.
             supported = [obs for obs in choices
                          if (obs.camera_confirmed or (camera_aid_tie_break and obs.camera_aid))

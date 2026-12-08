@@ -22,34 +22,34 @@ def args(**kwargs):
     return dict(a.split(':=', 1) for a in core.launch_arguments(dict(BASE, **kwargs)))
 
 
-@pytest.mark.parametrize('mode,camera,manual,execute', [
-    ('lidar_manual', False, True, False),
-    ('lidar_auto', False, False, False),
-    ('camera_manual', True, True, False),
-    ('camera_auto', True, False, False),
-    ('camera_full', True, False, True),
-])
-def test_five_modes_select_sensors_motion_and_execution(mode, camera, manual, execute):
-    assert core.MODE_BY_LABEL[core.MODES[mode][0]] == mode
-    service, label = core.primary_action(mode)
-    assert service == ('start_parking' if manual else 'start_search')
-    assert label == ('경로 계획 시작' if manual else '자동 탐색 시작')
-    values = args(mode=mode, camera_path='/dev/video0', calibration_file='/c.json',
+def test_only_hand_push_and_auto_parking_modes_remain():
+    assert set(core.MODES) == {'survey_manual', 'lidar_field_auto'}
+    assert core.DEFAULT_SETTINGS['mode'] == 'lidar_field_auto'
+    for mode, (label, _) in core.MODES.items():
+        assert core.MODE_BY_LABEL[label] == mode
+    assert core.primary_action('survey_manual') == ('start_parking', '정지 후 참고 경로 계획')
+    assert core.primary_action('lidar_field_auto') == ('start_search', '자동 주차 시작')
+    assert core.launch_arguments({k: v for k, v in BASE.items() if k != 'mode'})
+
+
+@pytest.mark.parametrize('camera', [False, True])
+def test_auto_parking_drives_on_lidar_and_imu_with_an_optional_camera_aid(camera):
+    values = args(mode='lidar_field_auto', camera_path='/dev/video0' if camera else '', calibration_file='',
                   enable_actuation=True, arduino_port='/dev/ttyACM0')
     assert values['development_mode'] == 'false' and values['start_g6_driver'] == 'true'
-    assert (values.get('manual_survey') == 'true') == manual
-    assert (values['enable_actuation'] == 'true') == (not manual)
-    assert ('arduino_port' in values) == (not manual)
-    assert (values.get('search_steer_limit_deg') == '0.0') == (not manual)
-    assert (values['execute_parking'] == 'true') == execute
-    assert (values.get('field_auto') == 'true') == (mode == 'camera_full')
-    assert (values['require_camera'] == 'true') == camera
+    assert values['field_auto'] == values['execute_parking'] == values['enable_actuation'] == 'true'
+    assert values['arduino_port'] == '/dev/ttyACM0' and values['search_steer_limit_deg'] == '0.0'
+    assert values['require_camera'] == 'false' and values['allow_lidar_only_motion'] == 'true'
+    assert 'manual_survey' not in values and 'calibration_file' not in values
     if camera:
-        assert values['camera_path'] == '/dev/video0' and values['calibration_file'] == '/c.json'
+        # No calibration file: the camera runs only as the calibration-free aid, and
+        # detections below detector_confidence are dropped before they count as sightings.
+        assert values['camera_path'] == '/dev/video0'
         assert values['detector_backend'] == 'ride_on_onnx' and values['detector_confidence'] == '0.65'
+        assert values.get('enable_camera_diagnostic', 'true') == 'true'
     else:
-        assert values['enable_camera_diagnostic'] == 'false' and values['allow_lidar_only_motion'] == 'true'
-        assert not {'camera_path', 'calibration_file', 'detector_backend'} & values.keys()
+        assert values['enable_camera_diagnostic'] == 'false'
+        assert not {'camera_path', 'detector_backend'} & values.keys()
 
 
 def test_preview_and_mismatched_start_cannot_send_commands():
@@ -61,7 +61,7 @@ def test_preview_and_mismatched_start_cannot_send_commands():
     window.preview = True
     window.ros = SimpleNamespace(call=lambda *args: calls.append(args))
     window.fields = {'response': SimpleNamespace(config=lambda **kw: responses.append(kw))}
-    window.running_settings = {'mode': 'camera_manual'}
+    window.running_settings = {'mode': 'survey_manual'}
     window.service('stop')
     window.service('start_parking')
     assert calls == []
@@ -69,7 +69,7 @@ def test_preview_and_mismatched_start_cannot_send_commands():
     window.service('start_search')
     assert calls == [] and '맞지 않는' in responses[-1]['text']
     # Dispatch uses the launched mode, even if displayed settings were changed externally.
-    window.current_settings = lambda: {'mode': 'camera_auto'}
+    window.current_settings = lambda: {'mode': 'lidar_field_auto'}
     window.start_action()
     assert calls[-1][0] == 'start_parking'
 
@@ -107,10 +107,10 @@ def test_hand_push_stop_alert_uses_fresh_status_and_rings_once():
 
 
 def test_motors_off_by_default_and_need_arduino_when_enabled():
-    assert args(mode='lidar_auto')['enable_actuation'] == 'false'
+    assert args(mode='lidar_field_auto')['enable_actuation'] == 'false'
     with pytest.raises(ValueError, match='arduino_port'):
-        args(mode='lidar_auto', enable_actuation=True)
-    auto = args(mode='lidar_auto', enable_actuation=True, arduino_port='/dev/ttyACM0')
+        args(mode='lidar_field_auto', enable_actuation=True)
+    auto = args(mode='lidar_field_auto', enable_actuation=True, arduino_port='/dev/ttyACM0')
     assert auto['enable_actuation'] == 'true' and auto['arduino_port'] == '/dev/ttyACM0'
 
 
@@ -128,23 +128,22 @@ def test_shell_command_quotes_arguments():
 
 
 def test_camera_model_override_and_bad_confidence():
-    values=args(mode='camera_manual',camera_path='/dev/video0',calibration_file='/c.json',
+    values=args(mode='lidar_field_auto',camera_path='/dev/video0',
                 detector_model='/models/custom.onnx',detector_confidence='.7')
     assert values['detector_model']=='/models/custom.onnx' and values['detector_confidence']=='0.7'
     for confidence in ['nan','0','1','invalid']:
         with pytest.raises(ValueError):
-            args(mode='camera_manual',camera_path='/dev/video0',calibration_file='/c.json',
-                 detector_confidence=confidence)
+            args(mode='lidar_field_auto',camera_path='/dev/video0',detector_confidence=confidence)
 
 
 def test_camera_model_choices_use_separate_models_and_ignore_selection_without_camera(tmp_path):
-    camera = dict(mode='camera_auto', camera_path='/dev/video0', calibration_file='/c.json',
+    camera = dict(mode='lidar_field_auto', camera_path='/dev/video0',
                   workspace=str(tmp_path/'parking workspace'))
     assert 'detector_model' not in args(**camera, detector_model=core.ORIGINAL_DETECTOR)
     wheels = args(**camera, detector_model=core.WHEELS_DETECTOR)
     assert Path(wheels['detector_model']) == tmp_path/'artifacts/ride_on_detector/ride_on_yolo11n_wheels.onnx'
-    assert args(mode='lidar_auto', detector_model=core.WHEELS_DETECTOR).get('detector_model') is None
-    camera['mode'] = 'lidar_auto'
+    assert args(mode='lidar_field_auto', detector_model=core.WHEELS_DETECTOR).get('detector_model') is None
+    camera['camera_path'] = ''
     assert 'detector_model' not in args(**camera, detector_model=core.WHEELS_DETECTOR)
 
 
@@ -228,15 +227,15 @@ def test_launch_child_is_stopped_when_the_window_process_dies(tmp_path):
         pytest.fail('launch child survived its parent')
 
 
-def test_placement_guide_has_distances_height_and_clearance():
+def test_placement_guide_has_height_clearance_and_camera_aid():
     height = core.lidar_height(W/'src/mvsim_slam_real_bringup/config/vehicle_geometry.yaml')
     assert height == pytest.approx(.687)
-    auto = core.placement_guide('lidar_auto', height)
-    assert '0.69 m' in auto and '0.5~1.2 m' in auto and '1~10 m' in auto
-    assert '주차 경로는 차체 여유 0.18 m를 검사' in auto
-    manual = core.placement_guide('camera_manual', height)
-    assert '손으로 밀 때' in manual and '멈추지 않음' in manual and '1 m 이상 떨어지기' in manual
-    assert 'LiDAR 스캔 높이보다' in core.placement_guide('lidar_auto', None)
+    auto = core.placement_guide('lidar_field_auto', height)
+    assert '0.69 m' in auto and '차체 여유 0.18 m' in auto
+    assert '보정 파일은 필요 없습니다' in auto and '신뢰도가 낮은 인식은 자동으로 버리고' in auto
+    assert 'LiDAR 스캔 높이보다' in core.placement_guide('lidar_field_auto', None)
+    manual = core.placement_guide('survey_manual', height)
+    assert '손밀기' in manual and '모터 구동은 꺼져 있습니다' in manual
 
 
 def test_uncalibrated_hand_push_uses_existing_sensors_without_actuation():
@@ -250,15 +249,17 @@ def test_uncalibrated_hand_push_uses_existing_sensors_without_actuation():
 
 
 def test_camera_aid_is_optional_and_reuses_live_slam():
-    values = args(mode='survey_camera', calibration_file='/measured.json', camera_path='',
+    values = args(mode='survey_manual', calibration_file='/measured.json', camera_path='',
                   tractor_imu_port='', trailer_imu_port='')
     assert values['survey_only'] == values['survey_camera_aid'] == 'true'
     assert values['require_camera'] == 'false'
     assert values['detector_backend'] == 'ride_on_onnx'
     assert values['calibration_file'] == '/measured.json'
     assert values['start_stack'] == values['start_g6_driver'] == values['enable_actuation'] == 'false'
-    assert core.primary_action('survey_camera')[0] == 'start_parking'
-    assert 'calibration_file' not in args(mode='survey_camera', calibration_file='')
+    # Without a measured calibration the hand-push camera stays off, even with a device path.
+    plain = args(mode='survey_manual', calibration_file='', camera_path='/dev/video0')
+    assert 'survey_camera_aid' not in plain and plain['enable_camera_diagnostic'] == 'false'
+    assert not {'calibration_file', 'camera_path'} & plain.keys()
 
 
 def test_fault_stop_is_never_shown_as_a_ready_or_planning_stop():

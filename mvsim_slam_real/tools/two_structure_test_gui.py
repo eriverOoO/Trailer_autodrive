@@ -246,7 +246,7 @@ class TestWindow:
         self.guide.insert('1.0', core.placement_guide(self.vars['mode'].get(), core.lidar_height(geometry)))
         self.guide.configure(state='disabled')
         self.primary_button.configure(text=core.primary_action(self.vars['mode'].get())[1])
-        field_auto = self.vars['mode'].get() == 'lidar_field_auto'
+        field_auto = core.MODES[self.vars['mode'].get()][1].get('field_auto') == 'true'
         self.stop_button.configure(text='비상정지' if field_auto else '정지')
         survey = core.MODES[self.vars['mode'].get()][1].get('survey_only') == 'true'
         if survey or field_auto:
@@ -379,7 +379,8 @@ class TestWindow:
         if self.process_kind == 'sequence':
             self.terminate()
         else:
-            if self.ros is not None and self.ui_running and self.running_mode() == 'lidar_field_auto':
+            if (self.ros is not None and self.ui_running
+                    and core.MODES[self.running_mode()][1].get('field_auto') == 'true'):
                 self.ros.emergency_pub.publish(self.ros.stop_message)
             self.service('stop')
 

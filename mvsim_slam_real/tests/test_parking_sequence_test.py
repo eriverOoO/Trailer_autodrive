@@ -155,7 +155,7 @@ def test_gui_execution_gate_and_other_sender_exclusion(monkeypatch, preview, ena
     window.process, window.sequence_file = None, None
     window.preview = preview
     window.ros = SimpleNamespace(motion_source_running=lambda: external)
-    window.current_settings = lambda: {'mode': 'lidar_manual', 'enable_actuation': enabled,
+    window.current_settings = lambda: {'mode': 'lidar_field_auto', 'enable_actuation': enabled,
                                         'arduino_port': '/dev/fake-not-opened'}
     window.set_running = lambda _: None
     window.reader = lambda _: None

@@ -11,32 +11,20 @@ import shlex
 import numpy as np
 
 MODES = {
-    'survey_camera': ('LiDAR + 카메라 보조 · IMU 없이 손밀기 → 참고 경로',
-                      {'survey_only': 'true', 'manual_survey': 'true', 'require_camera': 'false',
-                       'survey_camera_aid': 'true'}),
-    'survey_manual': ('LiDAR · IMU 없이 손밀기 → 참고 경로',
+    # key: (label, launch arguments). The camera is never a mode of its own: it is an aid
+    # that turns on when configured, and low-confidence or failed frames are dropped.
+    # Hand-push: motors off. A measured calibration file adds the calibrated camera aid.
+    'survey_manual': ('1. 손밀기 · LiDAR (IMU 없이) → 참고 경로',
                       {'survey_only': 'true', 'manual_survey': 'true', 'require_camera': 'false'}),
-    # key: (label, launch arguments)
-    'lidar_manual': ('1. LiDAR · 손으로 밀기 → 계획',
-                     {'require_camera': 'false', 'manual_survey': 'true', 'execute_parking': 'false'}),
-    'lidar_auto': ('2. LiDAR · 자동 직진·정지 → 계획',
-                   {'require_camera': 'false', 'execute_parking': 'false'}),
-    'camera_manual': ('3. LiDAR+카메라 · 손으로 밀기 → 계획',
-                      {'require_camera': 'true', 'manual_survey': 'true', 'execute_parking': 'false'}),
-    'camera_auto': ('4. LiDAR+카메라 · 자동 직진·정지 → 계획',
-                    {'require_camera': 'true', 'execute_parking': 'false'}),
-    'camera_full': ('5. LiDAR+카메라 · 자동 탐색 → 실제 주차',
-                    {'require_camera': 'true', 'field_auto': 'true', 'execute_parking': 'true'}),
-    # Motors run only with 실차 출력 허용 (enable_actuation); otherwise the commands go to
-    # blocked topics and the mode validates search, stop, plan and tracking with motors off.
-    'lidar_field_auto': ('6. LiDAR + IMU · 자동 전진 → 실제 주차 (출력 끄면 검증)',
+    # Auto: LiDAR + IMU search, stop, plan and park. A camera path adds the calibration-free
+    # aid (display and tie-break only). Motors run only with 실차 출력 허용
+    # (enable_actuation); otherwise the commands go to blocked topics for motor-off validation.
+    'lidar_field_auto': ('2. 자동 주차 · LiDAR + IMU (+카메라 보조) → 실제 주차',
                          {'require_camera': 'false', 'field_auto': 'true', 'execute_parking': 'true'}),
 }
 MODE_BY_LABEL = {label: mode for mode, (label, _) in MODES.items()}
 
-# Rig and limits behind the placement guide (vehicle_geometry.yaml, two_structure_test.yaml,
-# vendor search constants). Distances from the tractor rear axle: nose +0.80 m, trailer end -1.39 m.
-RIG_LENGTH_M, RIG_WIDTH_M = 2.19, .55
+# Footprint clearance the planner checks (two_structure_test.yaml).
 CLEARANCE_M = .18
 
 
@@ -52,10 +40,9 @@ def lidar_height(geometry_file):
 
 def placement_guide(mode, height=None):
     """Short placement rules shown in the window (Korean)."""
-    manual = MODES.get(mode, ('', {}))[1].get('manual_survey') == 'true'
     if MODES.get(mode, ('', {}))[1].get('survey_only') == 'true':
-        sensors = ('LiDAR로 공간을 찾고, 보정된 카메라로 비슷한 후보를 구분합니다.\n' if mode == 'survey_camera'
-                   else '공간 후보는 LiDAR로 탐지합니다.\n')
+        sensors = ('공간 후보는 LiDAR로 탐지합니다. 실측 카메라 보정 파일을 지정한 경우에만 '
+                   '카메라로 비슷한 후보를 구분합니다.\n')
         return ('[IMU 없이 손밀기]\n현재 실행 중인 LiDAR·SLAM을 사용합니다.\n'+sensors+
                 '출발 위치에서 약 1초간 멈추면 탐색 기준을 잡습니다.\n'
                 '빨간 밀기 중지 + 반복음이 나오면 멈추세요. 실제 제동은 하지 않습니다.\n'
@@ -63,43 +50,21 @@ def placement_guide(mode, height=None):
                 '정지 확인 후 트레일러 직선 가정으로 참고 경로를 계획합니다.\n'
                 '실제 트레일러가 꺾여 있으면 계획의 시작 자세와 다릅니다. 모터 구동은 꺼져 있습니다.\n'
                 '낮은 차량이 LiDAR 스캔 높이에 잡히는지도 확인하세요.')
-    if mode == 'lidar_field_auto':
-        return ('[LiDAR + 두 IMU · 자동 주차]\n'
-                '두 정지 차량은 진행 방향 왼쪽에 평행하게 놓으세요.\n'
-                '견인차 바퀴와 트레일러를 일자로 두고 차에서 떨어지세요.\n'
-                '테스트 실행 후 센서를 확인하고 [자동 주차 시작]을 누르세요.\n'
-                '저속 전진 → 공간 확인 → 자동 정지 → 경로 계획 → 주차 실행\n'
-                '실차 출력 허용을 끄면 모터 없이 ROS 상태와 모의 구동 명령만 확인합니다.\n'
-                '비상정지 후에는 테스트를 종료하고 다시 실행하세요.')
     if height is None:
-        tall = '· 높이: LiDAR 스캔 높이보다 높아야 함 (vehicle_geometry.yaml의 lidar_mounting_offset z)'
+        tall = '차량은 LiDAR 스캔 높이보다 높아야 합니다 (vehicle_geometry.yaml의 lidar_mounting_offset z).'
     else:
-        tall = (f'· 높이: LiDAR 스캔 높이 {height:.2f} m보다 높아야 함 → 권장 {height+.08:.2f} m 이상\n'
-                f'   (더 낮은 구조물을 쓰려면 LiDAR를 그보다 낮게 달고 높이를 다시 측정)')
-    lines = [
-        f'차 크기: 길이 {RIG_LENGTH_M} m (견인차+트레일러), 폭 {RIG_WIDTH_M} m',
-        '[구조물] 차 진행방향 왼쪽에 두 개, 가로·세로 30 cm 이상, 벽에 붙어도 됨(벽보다 15 cm 이상 튀어나오면 됨)',
-        tall,
-        '· 두 구조물 사이 간격(x): 첫 시험은 3.60 m. 검출 기본 범위는 2.60~6.00 m.',
-        '[차 위치] 출발할 때',
-        '· 옆(y): 차 왼쪽 옆면 → 구조물 앞면 0.5~1.2 m',
-        '· 앞(x): 차 앞코 → 첫 구조물 1~10 m',
-        '· 두 번째 구조물 뒤로 도로 약 6 m 비우기 (공간을 지나 멈춘 뒤 후진)',
-        '· 오른쪽: 차 오른쪽 옆면에서 0.3 m 이상 비우기 (후진할 때 앞부분이 오른쪽으로 돎)',
-        '· 직진으로 출발 (옆으로 1 m 넘게 벗어나면 비상정지)',
-    ]
-    if manual:
-        lines += [
-            '[손으로 밀 때]',
-            '· 출발 전 [정지 알림 시험]으로 소리 확인. 큰 빨강 [밀기 중지] + 반복음이 나오면 즉시 멈추기',
-            '· 새 지도 3장으로 공간 확인 + 트레일러 후단이 두 번째 차를 지난 뒤 정지 알림. 센서가 끊겨도 정지 알림',
-            f'· 미는 동안은 모터 0, 충돌 검사 안 함 → 미는 사람이 {CLEARANCE_M} m 안에 잡혀도 멈추지 않음',
-            '· 트레일러 뒤 가운데에서 밀기. 공간 옆 도로에 서 있거나 오래 머물지 않기 (사람이 지도에 장애물로 남을 수 있음)',
-            f'· 시작 버튼을 누르기 전에 차에서 1 m 이상 떨어지기 → 이후엔 어느 방향이든 차체 {CLEARANCE_M} m 안에 아무것도 없어야 함',
-        ]
-    else:
-        lines.append(f'[자동 주행] 출발 전에 바퀴를 곧게 맞춥니다. 주차 경로는 차체 여유 {CLEARANCE_M} m를 검사합니다.')
-    return '\n'.join(lines)
+        tall = f'차량은 LiDAR 스캔 높이 {height:.2f} m보다 높아야 합니다 (권장 {height+.08:.2f} m 이상).'
+    return ('[LiDAR + 두 IMU · 자동 주차 (카메라 보조)]\n'
+            '두 정지 차량은 진행 방향 왼쪽에 평행하게 놓으세요.\n'+tall+'\n'
+            '견인차 바퀴와 트레일러를 일자로 두고 차에서 떨어지세요.\n'
+            '테스트 실행 후 센서를 확인하고 [자동 주차 시작]을 누르세요.\n'
+            '저속 전진 → 공간 확인 → 자동 정지 → 경로 계획 → 주차 실행\n'
+            f'주차 경로는 차체 여유 {CLEARANCE_M} m를 검사합니다.\n'
+            '탐색·정지·계획·주행은 LiDAR와 IMU로 합니다. 카메라 보정 파일은 필요 없습니다.\n'
+            '카메라 경로를 넣으면 보조로 씁니다: 신뢰도가 낮은 인식은 자동으로 버리고,\n'
+            '차량을 본 위치 표시와 비슷한 후보 칸 고르기에만 씁니다. 카메라가 끊겨도 멈추지 않습니다.\n'
+            '실차 출력 허용을 끄면 모터 없이 ROS 상태와 모의 구동 명령만 확인합니다.\n'
+            '비상정지 후에는 테스트를 종료하고 다시 실행하세요.')
 
 
 def guidance_link_lost(packet, receipt_age, stamp_age):
@@ -176,7 +141,7 @@ def manual_guidance_status(packet, receipt_age=0., stamp_age=0., link_fault=Fals
     return reason, '#245579', False
 
 DEFAULT_SETTINGS = {
-    'mode': 'lidar_manual',
+    'mode': 'lidar_field_auto',
     'workspace': '',
     'lidar_port': '/dev/lidar_g6',
     'tractor_imu_port': '/dev/imu_tractor',
@@ -199,45 +164,41 @@ def primary_action(mode):
     """Only offer the start service appropriate for the selected survey mode."""
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}')
-    if mode == 'lidar_field_auto':
-        return 'start_search', '자동 주차 시작'
     if MODES[mode][1].get('survey_only') == 'true':
         return 'start_parking', '정지 후 참고 경로 계획'
-    if MODES[mode][1].get('manual_survey') == 'true':
-        return 'start_parking', '경로 계획 시작'
-    return 'start_search', '자동 탐색 시작'
+    return 'start_search', '자동 주차 시작'
 
 
 def launch_arguments(settings):
     """ros2 launch arguments ('name:=value') for two_structure_parking_test.launch.py."""
-    mode = settings.get('mode', 'lidar_manual')
+    mode = settings.get('mode', DEFAULT_SETTINGS['mode'])
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}')
     survey = MODES[mode][1].get('survey_only') == 'true'
-    camera_required = MODES[mode][1].get('require_camera') == 'true'
-    # Mode 6 runs on LiDAR alone; a configured camera only adds an approximate aid.
-    camera_aid = mode == 'lidar_field_auto' and bool(str(settings.get('camera_path', '')).strip())
-    camera = camera_required or mode == 'survey_camera' or camera_aid
+    camera_path = str(settings.get('camera_path', '')).strip()
+    calibration = str(settings.get('calibration_file', '')).strip()
+    # The camera is an optional aid in both modes; it never gates search, planning or motion.
+    # Hand-push matches calibrated camera objects to LiDAR, so its aid needs a measured
+    # calibration file (it can reuse a running camera topic). Auto parking uses the
+    # calibration-free aid, which needs only a camera device.
+    camera = bool(calibration) if survey else bool(camera_path)
     args = {'development_mode': 'false', 'start_g6_driver': 'true', **MODES[mode][1]}
     manual = args.get('manual_survey') == 'true'
     if survey:
         if settings.get('enable_actuation'):
             raise ValueError('센서만 사용하는 손밀기 모드는 모터를 구동할 수 없습니다.')
         args.update(start_stack='false', start_g6_driver='false')
+        if camera:
+            args['survey_camera_aid'] = 'true'
     else:
         for name in ('lidar_port', 'tractor_imu_port', 'trailer_imu_port'):
             value = str(settings.get(name, '')).strip()
             if not value:
                 raise ValueError(f'{name} is required')
             args[name] = value
+        args['allow_lidar_only_motion'] = 'true'
     if camera:
-        for name, explanation in (
-                ('camera_path', '카메라 장치 경로가 비어 있습니다. [연결 설정]의 [카메라]에 C920 장치 경로를 입력하세요.'),
-                ('calibration_file', '실측 카메라–LiDAR 보정 파일이 없습니다. [연결 설정]의 [카메라 보정]을 지정하세요. '
-                 '현재 영상·점군 보기는 가능하지만 결합 판정과 주차 탐색은 준비되지 않았습니다.')):
-            value = str(settings.get(name, '')).strip()
-            if not value and camera_required and not (survey and name == 'camera_path'):
-                raise ValueError(explanation)
+        for name, value in (('camera_path', camera_path), ('calibration_file', calibration)):
             if value:
                 args[name] = value
         args['detector_backend'] = 'ride_on_onnx'
@@ -253,12 +214,8 @@ def launch_arguments(settings):
             model = ''
         if model:
             args['detector_model'] = model
-        if camera_aid:
-            args['allow_lidar_only_motion'] = 'true'
     else:
         args['enable_camera_diagnostic'] = 'false'
-        if not survey:
-            args['allow_lidar_only_motion'] = 'true'
     slot = str(settings.get('slot_width', '')).strip()
     if slot:
         value = float(slot)
@@ -324,7 +281,7 @@ EXPLANATIONS = [
     (r'gap found; interior blocked or unknown', '공간 내부가 비어 있지 않거나 관측되지 않았습니다', ''),
     (r'waiting for calibrated camera confirmation', 'LiDAR 공간은 확인됨, 카메라 확인 대기 중',
      '카메라 화면(/parking_vision/objects_overlay)에 두 구조물이 각각 따로 잡히는지 확인하세요. '
-     'LiDAR만으로 시험하려면 LiDAR 모드를 고르세요.'),
+     '카메라 없이 시험하려면 [카메라] 경로를 비우세요.'),
     (r'camera unavailable: (.*)', '카메라 사용 불가: {0}', '카메라 연결, 보정 파일, 영상/스캔 시각 차이(0.1 s 이하)를 확인하세요.'),
     (r'waiting for measured local_map detection grid', '검출용 지도가 아직 없습니다', 'SLAM(Cartographer)과 state_estimator가 실행 중인지 확인하세요.'),
     (r'detection map timestamp stale', '검출용 지도가 오래됐습니다', 'Cartographer 지도 발행이 멈췄는지 확인하세요.'),
@@ -362,7 +319,7 @@ EXPLANATIONS = [
      'vehicle_geometry.yaml의 initial_alignment_confirmed / trailer_bias_confirmed를 확인하세요.'),
     (r'explicit test stop command', '정지 버튼으로 멈췄습니다. 다시 하려면 종료 후 다시 실행하세요.', ''),
     (r'LiDAR-only diagnostics cannot start automatic motion', 'LiDAR만 진단 모드에서는 자동 주행을 시작할 수 없습니다',
-     'LiDAR만 · 자동 탐색/주차 모드로 다시 실행하세요.'),
+     '자동 주차 모드로 다시 실행하세요.'),
     (r'Need current SLAM/IMU/scan/camera and a stationary rig', '센서가 준비되지 않았거나 차가 1초간 정지해 있지 않습니다', ''),
 ]
 
