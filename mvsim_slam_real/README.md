@@ -25,6 +25,24 @@ bash tools/install_two_structure_gui_shortcut.sh   # 앱 메뉴·바탕화면에
 
 Bringup 설치 목록은 일반 파일만 포함하므로 `launch/__pycache__`가 생겨도 빌드를 방해하지 않습니다.
 
+### pull 후 셋업 (한 줄)
+
+```bash
+git pull --ff-only origin main
+bash mvsim_slam_real/tools/setup_vehicle_pc.sh            # 카메라 보조까지: --camera
+```
+
+이 스크립트가 차례로 하는 일:
+- YDLidar SDK를 빌드합니다(없을 때만).
+- 전체 colcon 빌드를 합니다.
+- 계획기 C++ 라이브러리(`libnative.so`)가 최신인지 확인합니다.
+- 노드와 GUI가 쓰는 시스템 Python 모듈이 있는지 확인합니다.
+- launch 파일이 로드되는지 확인합니다.
+
+장치를 열거나 모터를 돌리지 않으므로 여러 번 실행해도 됩니다. 빠진 apt 패키지가 있으면 설치 명령을 출력하고 멈춥니다. Arduino 업로드와 첫 구동은 직접 합니다.
+
+차량 PC에서 Codex 같은 에이전트에게 "pull 해 줘"라고 하면, 저장소 루트의 `AGENTS.md`에 따라 이 순서로 진행합니다.
+
 ### 실행
 
 1. 바탕화면/앱 메뉴의 **두 구조물 주차 테스트** 아이콘을 누릅니다

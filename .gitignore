@@ -30,3 +30,6 @@ artifacts/
 !/artifacts/ride_on_detector/wheel_augmentation/
 runs/
 mvsim_slam_real/models/mobilenet_ssd/*.caffemodel
+
+# Native planner library built by hand next to its source (colcon builds its own copy)
+mvsim_slam_real/src/real_parking/real_parking/optimizer/libnative.so
