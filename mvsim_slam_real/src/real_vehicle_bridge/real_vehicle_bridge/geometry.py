@@ -34,7 +34,7 @@ class VehicleGeometry:
     def model(self):
         from tractor_trailer_model import Geometry
         g=self.values
-        return Geometry(wheelbase=g['tractor_wheelbase'],hitch_offset=self.hitch_offset,trailer_length=g['hitch_to_axle_distance'],max_steer=g['maximum_steering_angle'])
+        return Geometry(wheelbase=g['tractor_wheelbase'],hitch_offset=self.hitch_offset,trailer_length=g['hitch_to_axle_distance'],max_steer=g['maximum_steering_angle'],steer_rate=g['steering_rate_limit'])
     def polygons(self):
         g=self.values
         def rect(length,width,center):return np.array([[-length/2,-width/2],[length/2,-width/2],[length/2,width/2],[-length/2,width/2]])+center

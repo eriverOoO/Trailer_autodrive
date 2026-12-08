@@ -26,6 +26,8 @@ class Geometry:
     max_steer: float = math.radians(25)
     tractor_wheels: tuple = ()
     trailer_wheels: tuple = ()
+    # Steering slew the actuator can follow (rad/s); the adapter slews at the same rate.
+    steer_rate: float = 0.9
 
     @classmethod
     def from_world(cls, filename):

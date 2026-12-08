@@ -115,15 +115,29 @@ def test_unarmed_survey_waits_and_recovered_link_keeps_stop_banner():
 def test_field_auto_mode_and_status_use_automatic_search_and_motion():
     settings = dict(core.DEFAULT_SETTINGS, mode='lidar_field_auto', lidar_port='/dev/g6',
                     tractor_imu_port='/dev/tractor', trailer_imu_port='/dev/trailer',
-                    enable_actuation=False)
+                    arduino_port='/dev/arduino', enable_actuation=True)
     args = dict(arg.split(':=', 1) for arg in core.launch_arguments(settings))
     assert core.primary_action(settings['mode'])[0] == 'start_search'
-    assert args['field_auto'] == args['execute_parking'] == 'true'
-    assert args['require_camera'] == args['enable_actuation'] == 'false'
-    assert '모터 출력 꺼짐' in core.field_auto_status({'state': 'EXECUTE'})[0]
+    assert args['field_auto'] == args['execute_parking'] == args['enable_actuation'] == 'true'
+    assert args['require_camera'] == 'false'
+    assert '모터 출력 꺼짐' in core.field_auto_status({'state': 'EXECUTE'}, False)[0]
+    assert '차량 정지' in core.field_auto_status({'state': 'GAP_SEEN', 'field_hold': True}, True)[0]
+    assert '주차 완료' in core.field_auto_status({'state': 'PARKED'}, True)[0]
     assert core.field_auto_status({'state': 'EXECUTE'}, actuation=True)[0] == '자동 주차 경로 추종 중'
-    assert '차량 정지' in core.field_auto_status({'state': 'GAP_SEEN', 'field_hold': True})[0]
-    assert '주차 완료' in core.field_auto_status({'state': 'PARKED'})[0]
-    settings['enable_actuation'] = True
-    with pytest.raises(ValueError, match='실차 출력'):
-        core.launch_arguments(settings)
+    # Without 실차 출력 허용 mode 6 is the motor-isolated validation.
+    settings['enable_actuation'] = False
+    args = dict(arg.split(':=', 1) for arg in core.launch_arguments(settings))
+    assert args['enable_actuation'] == 'false' and args['field_auto'] == 'true'
+
+
+def test_field_auto_camera_is_an_optional_aid():
+    base = dict(core.DEFAULT_SETTINGS, mode='lidar_field_auto', lidar_port='/dev/g6',
+                tractor_imu_port='/dev/tractor', trailer_imu_port='/dev/trailer')
+    off = dict(arg.split(':=', 1) for arg in core.launch_arguments(base))
+    assert off['enable_camera_diagnostic'] == 'false' and off['allow_lidar_only_motion'] == 'true'
+    # No calibration file: the camera still starts, but only as an aid.
+    on = dict(arg.split(':=', 1) for arg in core.launch_arguments(dict(base, camera_path='/dev/video0',
+                                                                       calibration_file='')))
+    assert on['camera_path'] == '/dev/video0' and on.get('enable_camera_diagnostic', 'true') == 'true'
+    assert on['require_camera'] == 'false' and on['allow_lidar_only_motion'] == 'true'
+    assert 'calibration_file' not in on

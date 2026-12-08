@@ -83,7 +83,13 @@ def test_field_auto_drives_only_with_a_clear_sweep_and_stops_for_confirmed_bay(n
     assert node.stage == 'SEARCH_FORWARD' and node.field_hold_since is not None
     assert node.cmd.publish.call_args.args[0].linear.x == 0.
 
+    # Bay still held but the stop pose ahead is not yet observed free: keep driving.
     node.last_gap_observation, node.observation_hits = pair, 3
+    monkeypatch.setattr(controller, 'clear_pass_distance', lambda *args: None)
+    node.send(.1, 0.)
+    assert node.stage == 'SEARCH_FORWARD' and node.field_hold_since is None
+    assert node.cmd.publish.call_args.args[0].linear.x == .1
+
     monkeypatch.setattr(controller, 'clear_pass_distance', lambda *args: 0.)
     node.send(.1, 0.)
     assert node.stage == 'STOP_AND_STABILIZE'
@@ -96,12 +102,90 @@ def test_field_auto_drives_only_with_a_clear_sweep_and_stops_for_confirmed_bay(n
     assert node.stage == 'EMERGENCY_STOP'
     assert node.cmd.publish.call_args.args[0].linear.x == 0.
 
+
+@pytest.mark.parametrize('step', [(.05, 0., 0.), (0., 0., np.radians(1.))])
+def test_field_auto_stops_when_slam_moves_the_parking_frame(node, step):
+    node.field_auto = True
+    node.cmd = Mock()
+    node.streams_ready = node.camera_ready = node.stationary = lambda: True
+    node.current = np.zeros(4)
+    node.est.map_from_odom = None
+    response = node.start_search(Trigger.Request(), Trigger.Response())
+    assert not response.success and 'map→odom' in response.message
+    node.est.map_from_odom = np.array([1., 2., .3])
+    assert node.start_search(Trigger.Request(), Trigger.Response()).success
+    assert node.map_frame is None
     node.stage = 'EXECUTE'
-    node.field_speed, node.field_steering_rate = .10, math.radians(20.)
-    node.grid = lambda *_: Mock(path_free=Mock(return_value=False))
-    node.send(-.10, 0.)
-    assert node.stage == 'EMERGENCY_STOP' and 'stopping envelope' in node.failure
+    node.est.update = lambda calibrate=False: np.zeros(4)
+    node.est.map_from_odom = np.array([1., 2., .3])
+    assert not node.map_frame_moved()
+    node.est.map_from_odom = np.array([1.02, 2., .3+np.radians(.3)])
+    assert not node.map_frame_moved()
+    node.field_bay = PairObservation(target=Target(np.array([3., 2.]), 0., 3.3, 1.10))
+    node.est.map_from_odom = np.array([1., 2., .3])+np.array(step)
+    # Plan-only runs keep global SLAM on (fixed_map_frame false): no stop there.
+    from rclpy.parameter import Parameter
+    node.set_parameters([Parameter('fixed_map_frame', value=False)])
+    assert not node.map_frame_moved()
+    node.set_parameters([Parameter('fixed_map_frame', value=True)])
+    node.tick_checked()
+    assert node.stage == 'EMERGENCY_STOP' and 'map→odom' in node.failure
     assert node.cmd.publish.call_args.args[0].linear.x == 0.
+    assert node.field_bay is None
+
+
+def test_field_auto_retakes_the_bay_inside_new_occupied_cells(node):
+    """Dec 1 failure: occupied cells appeared in a confirmed bay. Mode 6 keeps the pair and
+    re-takes a shorter bay clear of them, after two consecutive maps agree."""
+    from rclpy.parameter import Parameter
+    from tractor_parking_perception import planning_grid
+    node.set_parameters([Parameter('require_camera', value=False)])
+    data = np.zeros((260, 360), dtype=np.int8)
+    data[120:150, 70:103] = 100     # first parked structure, ends at x = 0.15 m
+    data[120:150, 177:210] = 100    # second parked structure, starts at x = 3.85 m
+    data[128:132, 170:174] = 100    # new 0.2 m object near the far end (x = 3.53-3.68 m)
+    grid = planning_grid(data, .05, [-5., -5., 0.], simulation_clearance=True)
+    cluster = lambda x0, x1: np.array([[x, y] for x in np.arange(x0, x1, .05) for y in (1.05, 1.3, 1.45)])
+    bay = Target(np.array([2., 1.5]), 0., 3.7, 1.1, 'bay')
+    node.field_bay = PairObservation(target=bay, components=(cluster(-1.45, .1), cluster(3.9, 5.45)))
+    lost = PairObservation(reason='occupied cells inside the bay')
+    first = node.recover_field_bay(grid, lost, (10, 0), [], 2.6, .91)
+    assert first.target is None and first.lidar_target is not None
+    second = node.recover_field_bay(grid, lost, (11, 0), [], 2.6, .91)
+    trimmed = second.target
+    assert trimmed is not None and 2.6 <= trimmed.length < 3.7
+    assert trimmed.center[0]+trimmed.length/2 < 3.525
+    blocked = data.copy(); blocked[128:132, 130:134] = 100   # object mid-bay: nothing long enough
+    node.field_inset = None
+    grid = planning_grid(blocked, .05, [-5., -5., 0.], simulation_clearance=True)
+    assert node.recover_field_bay(grid, lost, (12, 0), [], 2.6, .91).target is None
+
+
+def test_uncalibrated_camera_records_aid_sightings_and_never_blocks(node):
+    from rclpy.parameter import Parameter
+    node.set_parameters([Parameter('require_camera', value=False),
+                         Parameter('camera_min_confidence', value=.65)])
+    now = node.get_clock().now().nanoseconds
+    for parent, child, x in (('map', 'odom', 0.), ('odom', 'laser_frame', 1.5)):
+        t = TransformStamped(); t.header.frame_id, t.child_frame_id = parent, child
+        t.header.stamp.sec, t.header.stamp.nanosec = now//10**9, now % 10**9
+        t.transform.translation.x = x; t.transform.rotation.w = 1.
+        node.association_buffer.set_transform(t, 'test')
+    def message(candidates, ran=True):
+        return String(data=json.dumps({'calibrated': False, 'valid': False, 'image_stamp_ns': now,
+                                       'detector_ran': ran,
+                                       'scan_stamp_ns': None, 'image_candidates': candidates,
+                                       'objects': [], 'reason': 'Camera only: no calibration file'}))
+    car = {'label': 'ride_on_car', 'confidence': .9, 'box_xywh': [100, 50, 400, 300]}
+    node.on_associations(message([car]))
+    node.on_associations(message([]))
+    node.on_associations(message([], ran=False))                         # stale/failed frame: neither
+    node.on_associations(message([dict(car, confidence=.4)]))          # weak box: neither
+    node.on_associations(message([dict(car, box_xywh=[0, 0, 80, 80])]))  # small box: neither
+    assert [entry[4] for entry in node.camera_sightings] == [True, False]
+    (x, y, heading, seen), _ = node.sightings_in_map('map')
+    assert (x, y, heading, seen) == pytest.approx((1.5, 0., 0., True))
+    assert not node.camera_valid and node.camera_ready()
 
 
 @pytest.mark.parametrize('average_steering', [False, True])
@@ -268,15 +352,16 @@ def test_hand_push_stop_cue_uses_the_trailer_rear_and_publishes_immediately(node
     assert node.pair_stop_remaining(observation) is None
     node.observation_hits = 3
     remaining = node.pair_stop_remaining(observation)
+    # Trailer rear sits 1.42 m behind the tractor rear axle (0.22 m overhang).
     assert remaining == pytest.approx(1.18)
     node.publish_status = Mock()
     node.publish_hand_push_status(remaining)
     node.publish_status.assert_called_with(force=True)
     node.publish_hand_push_status(remaining - .01)
     node.publish_status.assert_called_with(force=False)
-    node.current[0] = 9.20
+    node.current[0] = 9.23
     remaining = node.pair_stop_remaining(observation)
-    assert remaining == pytest.approx(-.02)
+    assert remaining == pytest.approx(-.05)
     node.publish_hand_push_status(remaining)
     node.publish_status.assert_called_with(force=True)
     node.publish_hand_push_status()

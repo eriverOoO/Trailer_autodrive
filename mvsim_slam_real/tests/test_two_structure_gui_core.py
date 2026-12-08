@@ -259,3 +259,26 @@ def test_camera_aid_is_optional_and_reuses_live_slam():
     assert values['start_stack'] == values['start_g6_driver'] == values['enable_actuation'] == 'false'
     assert core.primary_action('survey_camera')[0] == 'start_parking'
     assert 'calibration_file' not in args(mode='survey_camera', calibration_file='')
+
+
+def test_fault_stop_is_never_shown_as_a_ready_or_planning_stop():
+    fault = dict(state='stop', reason='scan 수신 대기/끊김 · 멈추고 확인하세요', stop_requested=True,
+                 stationary=True, survey_only=True, pass_stop=False, preview_state='PREVIEW_READY',
+                 stop_kind='fault')
+    text, colour, alarm = core.manual_guidance_status(fault)
+    assert '경로' not in text and alarm and colour == '#b03a2e'
+    passed = dict(fault, reason='라이다 공간 확인 · 통과 위치 도달 (트레일러 직선 가정)', stop_kind='pass',
+                  pass_stop=True)
+    text, _, alarm = core.manual_guidance_status(passed)
+    assert '참고 경로 생성 완료' in text and not alarm
+    hold = dict(fault, reason='공간 재확인 중 · 약 1초 멈추면 안내를 다시 시작합니다', stop_kind='hold',
+                preview_state=None, stationary=False)
+    text, _, alarm = core.manual_guidance_status(hold)
+    assert text.startswith('밀기 중지') and alarm
+
+
+def test_field_stop_reasons_are_explained():
+    from tractor_parallel_parking_auto import MAP_FRAME_REASON
+    text, color = core.field_auto_status({'state': 'EMERGENCY_STOP', 'failure': MAP_FRAME_REASON}, True)
+    assert 'SLAM 지도 보정' in text and color == '#b03a2e'
+    assert 'SLAM 위치가 한 번에' in core.explain('SLAM local pose jump')[0]

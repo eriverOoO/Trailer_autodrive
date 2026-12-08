@@ -17,11 +17,15 @@ class AdapterConfig:
     scale:float=1000.;steering_sign:float=-1.;left_sign:float=1.;right_sign:float=1.;max_pwm:int=255
     drive_pwm:int=50
     left_steering_full_scale:float=0.
+    right_steering_full_scale:float=0.
 
 class Conversion:
     def __init__(self,config):self.c=config;self.delta=0.
     def steering_command(self):
-        full_scale = (self.c.left_steering_full_scale or self.c.max_steer) if self.delta > 0 else self.c.max_steer
+        # Full scale = measured wheel angle at step 7 on that side, so the commanded step
+        # reproduces the planner's angle (steps assumed linear in angle).
+        full_scale = ((self.c.left_steering_full_scale if self.delta > 0 else self.c.right_steering_full_scale)
+                      or self.c.max_steer)
         return max(-7,min(7,int(round(self.c.steering_sign*self.delta/full_scale*7))))
     def convert(self,v,w,dt):
         c=self.c
@@ -43,12 +47,14 @@ class ControlAdapter(Node):
         for k,v in defaults.items():self.declare_parameter(k,v)
         drive_pwm = self.declare_parameter('drive_pwm', 50).value
         left_full_scale = self.declare_parameter('left_steering_full_scale_deg', 0.).value
+        right_full_scale = self.declare_parameter('right_steering_full_scale_deg', 0.).value
         self.g=VehicleGeometry(self.get_parameter('geometry_file').value);g=self.g.values
         self.c=AdapterConfig(g['tractor_wheelbase'],g['maximum_steering_angle'],g['steering_rate_limit'],g['forward_velocity'],g['reverse_velocity'],self.get_parameter('motor_scale_pwm_per_m_s').value,self.get_parameter('steering_sign').value,self.get_parameter('left_motor_sign').value,self.get_parameter('right_motor_sign').value,self.get_parameter('max_pwm').value)
         self.c.drive_pwm = drive_pwm
         self.c.left_steering_full_scale = math.radians(left_full_scale)
-        if not 1 <= drive_pwm <= self.c.max_pwm or not 0. <= left_full_scale < 90.:
-            raise ValueError('invalid drive PWM or left steering full scale')
+        self.c.right_steering_full_scale = math.radians(right_full_scale)
+        if not 1 <= drive_pwm <= self.c.max_pwm or not all(0. <= v < 90. for v in (left_full_scale, right_full_scale)):
+            raise ValueError('invalid drive PWM or steering full scale')
         if not math.isfinite(self.c.scale) or self.c.scale<=0 or not 50<=self.c.max_pwm<=255 or any(s not in [-1.,1.] for s in [self.c.steering_sign,self.c.left_sign,self.c.right_sign]):raise ValueError('invalid adapter scaling/sign/range')
         self.converter=Conversion(self.c);self.command=None;self.last_cmd=0.;self.last_state=0.;self.valid=False;self.imu_wall=0.;self.estop=False;self.terminal=False;self.previous=time.monotonic()
         self.pub=self.create_publisher(MotionCommand,'/topic_control_signal',1);self.preview=self.create_publisher(MotionCommand,'/parking/motion_preview',1);self.status=self.create_publisher(String,'/parking/adapter_status',10)

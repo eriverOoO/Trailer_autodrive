@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from pathlib import Path
+import math
 import sys
 
 import numpy as np
@@ -211,3 +212,88 @@ def test_short_object_inside_bay_is_not_taken_as_rear_wall():
     grid.data[140:143, 160:170] = 100  # 0.5 m box half way into the bay
     result = lidar_observation(grid, road)
     assert result.target is None and not result.rear_wall
+
+
+def test_survey_merges_a_split_off_structure_edge_into_the_endpoint():
+    """A bumper/base split from its structure must end the bay, not sit inside it."""
+    from real_parking.two_structure_gap import PairConfig, observe_two_structure_gap
+    data = np.zeros((260, 360), dtype=np.int8)
+    data[120:136, 120:140] = 100           # first structure
+    data[120:136, 210:230] = 100           # second structure body
+    data[122:128, 206:207] = 100           # 6-cell edge piece 0.15 m in front of it
+    grid = planning_grid(data, .05, [-5., -5., 0.], simulation_clearance=True)
+    config = PairConfig(min_gap_length=2.19)
+    merged = observe_two_structure_gap(grid, np.zeros(3), config, require_camera=False,
+                                       minimum_goal_width=.91, minimum_plan_length=2.6)
+    split = observe_two_structure_gap(grid, np.zeros(3), PairConfig(min_gap_length=2.19, endpoint_merge_m=0.),
+                                      require_camera=False, minimum_goal_width=.91, minimum_plan_length=2.6)
+    assert merged.target is not None
+    assert merged.target.length < split.lidar_target.length-.15
+    assert split.target is None and 'occupied_group_cells=6/4' in split.reason
+
+
+def test_inset_trims_an_object_near_one_end_despite_a_structure_cell_at_the_other():
+    from real_parking.two_structure_gap import inset_free_bay
+    from tractor_parking_perception import Target
+    data = np.zeros((260, 360), dtype=np.int8)
+    bay = Target(np.array([2., 1.5]), 0., 3.7, 1.1, 'bay')
+    # bay spans x 0.15-3.85 m
+    data[129, 103] = 100            # parked-car cell grazing the near end (x = 0.175 m)
+    data[128:132, 170:174] = 100    # 0.2 m object near the far end (x = 3.525-3.675 m)
+    grid = planning_grid(data, .05, [-5., -5., 0.], simulation_clearance=True)
+    inset = inset_free_bay(grid, bay, 2.6, .91)
+    assert inset is not None and inset.width == pytest.approx(1.1)
+    assert 2.6 <= inset.length < 3.7
+    ends = inset.center[0]-inset.length/2, inset.center[0]+inset.length/2
+    assert ends[0] > .175+.025 and ends[1] < 3.525-.025
+
+
+def test_camera_aid_marks_structures_the_camera_saw_as_cars_without_gating():
+    from real_parking.two_structure_gap import camera_sees_structure, observe_two_structure_gap, PairConfig
+    car = np.array([[x, 1.2] for x in np.arange(0., .6, .05)])
+    # LiDAR driving along +x; the camera looks left (+y), strip 0.5-1.8 m.
+    passing = [(x, 0., 0., True) for x in np.arange(-.2, .8, .1)]
+    assert camera_sees_structure(car, passing)
+    assert not camera_sees_structure(car, [(x, 0., 0., False) for x in np.arange(-.2, .8, .1)])
+    assert not camera_sees_structure(car, passing[:2])                  # too few sightings
+    assert not camera_sees_structure(car, [(x, 0., math.pi, True) for x in np.arange(-.2, .8, .1)])
+    mixed = passing[:4]+[(x, 0., 0., False) for x in np.arange(.2, .8, .1)]
+    assert not camera_sees_structure(car, mixed)                        # mostly empty images
+    grid, road = scene()
+    plain = lidar_observation(grid, road)
+    seen = [(x, y, h, True) for x, y, h in
+            [(*road[:2]+np.array([math.cos(road[2]), math.sin(road[2])])*d, road[2]) for d in np.arange(-3., 8., .1)]]
+    aided = observe_two_structure_gap(grid, road, PairConfig(), require_camera=False, camera_sightings=seen)
+    assert aided.camera_aid and not plain.camera_aid
+    assert (plain.target is None) == (aided.target is None)             # aid never gates
+
+
+def test_camera_aid_cannot_switch_a_held_field_bay_and_scales_to_many_sightings():
+    import time
+    from real_parking.two_structure_gap import camera_sees_structure, observe_two_structure_gap, PairConfig
+    from tractor_parking_perception import planning_grid
+    res, ox, oy = .05, -5., -5.
+    data = np.zeros((200, 400), dtype=np.int8)
+
+    def box(x0, x1, y0, y1):
+        data[int(round((y0-oy)/res)):int(round((y1-oy)/res)), int(round((x0-ox)/res)):int(round((x1-ox)/res))] = 100
+    box(-.2, 1., 1.05, 1.75)    # parked car
+    box(4.8, 6., 1.05, 1.75)    # parked car
+    box(4.15, 4.45, .8, 1.05)   # low roadside box just before the far car
+    grid = planning_grid(data, res, [ox, oy, 0.], simulation_clearance=True)
+    kw = dict(require_camera=False, minimum_goal_width=1.10, minimum_plan_length=2.96)
+    seen = [(x, 0., 0., True) for x in (0., .2, .4, 5.2, 5.4, 5.6)]+[(4.1, 0., 0., False)]*3
+    plain = observe_two_structure_gap(grid, np.zeros(3), PairConfig(min_gap_length=2.6), **kw)
+    aided = observe_two_structure_gap(grid, np.zeros(3), PairConfig(min_gap_length=2.6), camera_sightings=seen, **kw)
+    held = observe_two_structure_gap(grid, np.zeros(3), PairConfig(min_gap_length=2.6), camera_sightings=seen,
+                                     camera_aid_tie_break=False, **kw)
+    # Before a bay is held the aid may pick the bay it saw; once held it must not switch.
+    assert aided.target.length != pytest.approx(plain.target.length)
+    assert held.target.length == pytest.approx(plain.target.length)
+    assert np.allclose(held.target.center, plain.target.center)
+    # 3000 sightings (the lifetime cap) stay cheap on the control thread.
+    many = np.c_[np.linspace(-50., 50., 3000), np.zeros(3000), np.zeros(3000), np.ones(3000)]
+    car = np.array([[x, 1.2] for x in np.arange(0., .6, .05)])
+    start = time.perf_counter()
+    assert camera_sees_structure(car, many)
+    assert time.perf_counter()-start < .05
