@@ -266,14 +266,16 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
                 super().send(0., 0.)
                 self.transition('EMERGENCY_STOP', 'forward stop sweep blocked or unobserved')
                 return
-            remaining = None
-            if self.field_bay is not None and obs is not None and obs.target is not None and self.observation_hits >= 3:
+            held = obs is not None and obs.target is not None and self.observation_hits >= 3
+            if self.field_bay is not None and held:
+                # None here only means the stop pose ahead is not yet observed free: keep
+                # driving to observe it; the stop sweep above still guards every step.
                 remaining = clear_pass_distance(scan, self.current, self.road_pose[2],
                                                 self.footprints, obs.components)
                 if remaining == 0.:
                     self.begin_stabilizing(self.current, now, 'measured rig reached a clear pass pose')
                     return
-            if self.field_bay is not None and remaining is None:
+            if self.field_bay is not None and not held:
                 self.field_hold_since = self.field_hold_since or now
                 if now-self.field_hold_since > 8.:
                     self.transition('FAILED', 'confirmed bay lost; vehicle held for revalidation')
@@ -319,6 +321,7 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
         observation = observe_two_structure_gap(
             grid, road_pose, config,
             camera_evidence=evidence, camera_sightings=sightings,
+            camera_aid_tie_break=not (self.field_auto and self.field_bay is not None),
             require_camera=self.get_parameter('require_camera').value,
             minimum_goal_width=minimum_goal_width, minimum_plan_length=minimum_plan_length)
         if self.field_auto and minimum_plan_length is not None:

@@ -205,8 +205,13 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
         local = se2(local_tf)
         if not np.isfinite(local).all():
             raise ValueError('로컬 위치 형식 오류')
+        now = time.monotonic()
         previous, self.previous_pose = self.previous_pose, local.copy()
-        if previous is not None and (np.linalg.norm(local[:2]-previous[:2]) > .5
+        previous_wall, self.previous_pose_wall = getattr(self, 'previous_pose_wall', now), now
+        # After a sensor dropout the rig may have been pushed on: allow up to 1 m/s of
+        # walking for the time beyond a normal update before calling the step a jump.
+        limit = .5+max(0., now-previous_wall-.2)
+        if previous is not None and (np.linalg.norm(local[:2]-previous[:2]) > limit
                                      or abs(wrap(local[2]-previous[2])) > math.radians(15)):
             raise OdomJump('라이다 로컬 위치 급변 · 멈추면 후보를 다시 확인합니다')
         self.odom_sensor = local
@@ -414,7 +419,10 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
         target = self.observation.target
         rear = (move_target(self.reference_pair.target, self.observation_mfo)
                 if self.inset_observations and self.reference_pair is not None else target)
-        if self.map_key != self.staging_map_key or rear is not self.staging_rear_boundary:
+        # Compare by value: move_target builds a new object on every call.
+        rear_key = None if rear is None else (*np.round(np.asarray(rear.center, dtype=float), 6),
+                                              round(float(rear.heading), 6), rear.length, rear.width)
+        if self.map_key != self.staging_map_key or rear_key != self.staging_rear_boundary:
             grid = self.observation_grid
             data = grid.data.copy()
             # Boundary structures may have faded from the latest map; keep them as obstacles.
@@ -425,7 +433,7 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
             blocked = block_behind_bay(data, grid.resolution, grid.origin, rear)
             self.staging_grid = planning_grid(blocked, grid.resolution, grid.origin, simulation_clearance=True)
             self.staging_map_key = self.map_key
-            self.staging_rear_boundary = rear
+            self.staging_rear_boundary = rear_key
         return self.staging_grid
 
     def parking_goals(self, grid, target):

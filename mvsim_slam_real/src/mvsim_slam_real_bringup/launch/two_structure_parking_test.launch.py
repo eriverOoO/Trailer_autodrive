@@ -127,7 +127,8 @@ def nodes(context):
             launch_arguments={'lidar_port': port, 'scan_topic': '/lidar_raw',
                               'enable_rviz': 'false'}.items())]))
     if vision_enabled:
-        actions.append(camera_diagnostic(value, backend))
+        # Mode 6 drives on LiDAR alone: a missing model or runtime only skips the camera aid.
+        actions.append(camera_diagnostic(value, backend, optional=not require_camera))
     return actions
 
 

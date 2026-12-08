@@ -418,6 +418,20 @@ def test_map_correction_is_not_vehicle_motion_but_odom_jump_is(node):
     node.fresh_pose()   # the reference follows the new pose; no repeated fault
 
 
+def test_pushing_through_a_sensor_dropout_is_not_an_odom_jump(node):
+    ready_for_pose(node)
+    node.tf.lookup_transform.side_effect = tf_pair(node, [0., 0., 0.], [1., 0., 0.])
+    node.fresh_pose()
+    # Scans stopped for 1.5 s while the rig was pushed on 0.75 m: walking pace, not a jump.
+    node.previous_pose_wall -= 1.5
+    node.tf.lookup_transform.side_effect = tf_pair(node, [0., 0., 0.], [1.75, 0., 0.])
+    node.fresh_pose()
+    # The same 0.75 m within one normal update is still a jump.
+    node.tf.lookup_transform.side_effect = tf_pair(node, [0., 0., 0.], [2.5, 0., 0.])
+    with pytest.raises(ValueError, match='로컬 위치 급변'):
+        node.fresh_pose()
+
+
 def confirm(node, rendered=None):
     for second in (1, 2, 3):
         if rendered is not None:

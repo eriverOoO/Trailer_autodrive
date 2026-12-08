@@ -173,6 +173,29 @@ def test_field_auto_launch_requests_local_slam_only(monkeypatch, tmp_path):
         enable_trailer_imu='true',enable_lidar='true',enable_slam='true')
     mod.nodes(context(**common,field_auto='true'));mod.nodes(context(**common,field_auto='false'))
     assert [c['local_slam_only'] for c in calls]==[True,False]
+    # A camera configured in mode 6 is only an aid: a missing model/runtime must not abort the launch.
+    seen=[]
+    monkeypatch.setattr(mod,'camera_diagnostic',lambda value,backend,optional=False:seen.append(optional) or [])
+    mod.nodes(context(**{**common,'enable_camera_diagnostic':'true','camera_path':'/dev/video0'},field_auto='true'))
+    assert seen==[True]
+
+
+def test_map_frame_stop_is_armed_only_when_launch_fixes_map_to_odom(monkeypatch, tmp_path):
+    mod=module('real_parking')
+    monkeypatch.setattr(mod,'get_package_share_directory',lambda name:str(W/'src/mvsim_slam_real_bringup'))
+    monkeypatch.setattr(mod,'Node',lambda **kwargs:kwargs)
+    def fixed(**overrides):
+        return context(**{**dict(development_mode='true',enable_actuation='false',enable_lidar='false',lidar_driver='external',
+            enable_tractor_imu='false',enable_trailer_imu='false',enable_slam='true',enable_vision='false',
+            enable_imu_fusion='false',enable_rviz='false',lidar_port='',tractor_imu_port='',trailer_imu_port='',arduino_port='',
+            geometry_file=str(W/'src/mvsim_slam_real_bringup/config/vehicle_geometry.yaml'),output_directory=str(tmp_path)),**overrides})
+    def flag(ctx,local_slam_only=False):
+        node=next(n for n in mod.launch_nodes(ctx,local_slam_only=local_slam_only)
+                  if isinstance(n,dict) and n.get('executable')=='auto_parking')
+        return next(p['fixed_map_frame'] for p in node['parameters'] if isinstance(p,dict) and 'fixed_map_frame' in p)
+    assert flag(fixed())==False                         # plan-only run: reference lua, global SLAM on
+    assert flag(fixed(),local_slam_only=True)==True     # field lua
+    assert flag(fixed(enable_slam='false'))==True
 
 
 def test_planner_steering_limit_matches_what_the_actuator_reaches(monkeypatch, tmp_path):

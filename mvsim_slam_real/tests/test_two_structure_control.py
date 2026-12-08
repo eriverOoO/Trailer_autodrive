@@ -81,7 +81,13 @@ def test_field_auto_drives_only_with_a_clear_sweep_and_stops_for_confirmed_bay(n
     assert node.stage == 'SEARCH_FORWARD' and node.field_hold_since is not None
     assert node.cmd.publish.call_args.args[0].linear.x == 0.
 
+    # Bay still held but the stop pose ahead is not yet observed free: keep driving.
     node.last_gap_observation, node.observation_hits = pair, 3
+    monkeypatch.setattr(controller, 'clear_pass_distance', lambda *args: None)
+    node.send(.1, 0.)
+    assert node.stage == 'SEARCH_FORWARD' and node.field_hold_since is None
+    assert node.cmd.publish.call_args.args[0].linear.x == .1
+
     monkeypatch.setattr(controller, 'clear_pass_distance', lambda *args: 0.)
     node.send(.1, 0.)
     assert node.stage == 'STOP_AND_STABILIZE'
@@ -115,6 +121,11 @@ def test_field_auto_stops_when_slam_moves_the_parking_frame(node, step):
     assert not node.map_frame_moved()
     node.field_bay = PairObservation(target=Target(np.array([3., 2.]), 0., 3.3, 1.10))
     node.est.map_from_odom = np.array([1., 2., .3])+np.array(step)
+    # Plan-only runs keep global SLAM on (fixed_map_frame false): no stop there.
+    from rclpy.parameter import Parameter
+    node.set_parameters([Parameter('fixed_map_frame', value=False)])
+    assert not node.map_frame_moved()
+    node.set_parameters([Parameter('fixed_map_frame', value=True)])
     node.tick_checked()
     assert node.stage == 'EMERGENCY_STOP' and 'map→odom' in node.failure
     assert node.cmd.publish.call_args.args[0].linear.x == 0.
@@ -158,13 +169,15 @@ def test_uncalibrated_camera_records_aid_sightings_and_never_blocks(node):
         t.header.stamp.sec, t.header.stamp.nanosec = now//10**9, now % 10**9
         t.transform.translation.x = x; t.transform.rotation.w = 1.
         node.association_buffer.set_transform(t, 'test')
-    def message(candidates):
+    def message(candidates, ran=True):
         return String(data=json.dumps({'calibrated': False, 'valid': False, 'image_stamp_ns': now,
+                                       'detector_ran': ran,
                                        'scan_stamp_ns': None, 'image_candidates': candidates,
                                        'objects': [], 'reason': 'Camera only: no calibration file'}))
     car = {'label': 'ride_on_car', 'confidence': .9, 'box_xywh': [100, 50, 400, 300]}
     node.on_associations(message([car]))
     node.on_associations(message([]))
+    node.on_associations(message([], ran=False))                         # stale/failed frame: neither
     node.on_associations(message([dict(car, confidence=.4)]))          # weak box: neither
     node.on_associations(message([dict(car, box_xywh=[0, 0, 80, 80])]))  # small box: neither
     assert [entry[4] for entry in node.camera_sightings] == [True, False]

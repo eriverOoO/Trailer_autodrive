@@ -266,3 +266,34 @@ def test_camera_aid_marks_structures_the_camera_saw_as_cars_without_gating():
     aided = observe_two_structure_gap(grid, road, PairConfig(), require_camera=False, camera_sightings=seen)
     assert aided.camera_aid and not plain.camera_aid
     assert (plain.target is None) == (aided.target is None)             # aid never gates
+
+
+def test_camera_aid_cannot_switch_a_held_field_bay_and_scales_to_many_sightings():
+    import time
+    from real_parking.two_structure_gap import camera_sees_structure, observe_two_structure_gap, PairConfig
+    from tractor_parking_perception import planning_grid
+    res, ox, oy = .05, -5., -5.
+    data = np.zeros((200, 400), dtype=np.int8)
+
+    def box(x0, x1, y0, y1):
+        data[int(round((y0-oy)/res)):int(round((y1-oy)/res)), int(round((x0-ox)/res)):int(round((x1-ox)/res))] = 100
+    box(-.2, 1., 1.05, 1.75)    # parked car
+    box(4.8, 6., 1.05, 1.75)    # parked car
+    box(4.15, 4.45, .8, 1.05)   # low roadside box just before the far car
+    grid = planning_grid(data, res, [ox, oy, 0.], simulation_clearance=True)
+    kw = dict(require_camera=False, minimum_goal_width=1.10, minimum_plan_length=2.96)
+    seen = [(x, 0., 0., True) for x in (0., .2, .4, 5.2, 5.4, 5.6)]+[(4.1, 0., 0., False)]*3
+    plain = observe_two_structure_gap(grid, np.zeros(3), PairConfig(min_gap_length=2.6), **kw)
+    aided = observe_two_structure_gap(grid, np.zeros(3), PairConfig(min_gap_length=2.6), camera_sightings=seen, **kw)
+    held = observe_two_structure_gap(grid, np.zeros(3), PairConfig(min_gap_length=2.6), camera_sightings=seen,
+                                     camera_aid_tie_break=False, **kw)
+    # Before a bay is held the aid may pick the bay it saw; once held it must not switch.
+    assert aided.target.length != pytest.approx(plain.target.length)
+    assert held.target.length == pytest.approx(plain.target.length)
+    assert np.allclose(held.target.center, plain.target.center)
+    # 3000 sightings (the lifetime cap) stay cheap on the control thread.
+    many = np.c_[np.linspace(-50., 50., 3000), np.zeros(3000), np.zeros(3000), np.ones(3000)]
+    car = np.array([[x, 1.2] for x in np.arange(0., .6, .05)])
+    start = time.perf_counter()
+    assert camera_sees_structure(car, many)
+    assert time.perf_counter()-start < .05

@@ -44,7 +44,9 @@ def launch_nodes(context, parking_executable='auto_parking', parking_parameters=
         # would move the held bay and plan under a moving vehicle.
         lua=('field_' if local_slam_only or act else 'reference_')+('imu_optional.lua' if fusion else 'lidar_only.lua')
         nodes += [Node(package='cartographer_ros',executable='cartographer_node',name='cartographer_node',parameters=[str(c/'slam.yaml')],arguments=['-configuration_directory',str(c),'-configuration_basename',lua],remappings=[('scan','/scan'),('imu','/tractor/imu/data')],output='screen'),Node(package='cartographer_ros',executable='cartographer_occupancy_grid_node',name='cartographer_occupancy_grid_node',parameters=[str(c/'slam.yaml')],arguments=['-resolution','0.05','-publish_period_sec','1.0'],output='screen')]
-    nodes.append(Node(package='real_parking',executable=parking_executable,parameters=[str(c/'parking.yaml'),*parking_parameters,{'world_file':geometry,'blocked_debug_directory':str(output)}],output='screen'))
+    # The map->odom stop only applies when this launch fixed map->odom (field lua).
+    fixed=not enabled(context,'enable_slam') or bool(local_slam_only or act)
+    nodes.append(Node(package='real_parking',executable=parking_executable,parameters=[str(c/'parking.yaml'),*parking_parameters,{'world_file':geometry,'blocked_debug_directory':str(output),'fixed_map_frame':fixed}],output='screen'))
     if act:nodes.append(Node(package='serial_communication_pkg',executable='serial_sender_node',parameters=[{'port':ports['arduino_port'],'sub_topic':'/topic_control_signal'}],output='screen'))
     if enabled(context,'enable_rviz'):nodes.append(Node(package='rviz2',executable='rviz2',arguments=['-d',str(share/'rviz/real_parking.rviz')],output='screen'))
     if enabled(context,'enable_vision'):

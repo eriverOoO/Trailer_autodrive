@@ -184,10 +184,15 @@ def test_map_correction_step_keeps_state_and_local_jump_does_not_latch(ros,tmp_p
         assert state[2]==pytest.approx(step[2]) and state[3]-state[2]==pytest.approx(.1)
         assert np.allclose(node.map_from_odom,step)
         node.tick();j=json.loads(node.pub.publish.call_args.args[0].data);assert j['valid'] and np.allclose(j['map_from_odom'],step)
-        # A local (odom) jump is rejected once, then the next consistent sample recovers.
+        # A local (odom) jump stays a fault for jump_hold_s (longer than the parking node's 1 s
+        # state-loss hold, so motion becomes an emergency stop); afterwards it recovers.
         edges(now-40_000_000,step,(.40,0.,0.))
         with pytest.raises(ValueError,match='SLAM local pose jump'):node.evaluate()
-        edges(now-20_000_000,step,(.41,0.,0.));state,_=node.evaluate();assert state[3]-state[2]==pytest.approx(.1)
+        assert node.jump_until-time.monotonic()>1.
+        edges(now-20_000_000,step,(.41,0.,0.))
+        with pytest.raises(ValueError,match='SLAM local pose jump \\(holding\\)'):node.evaluate()
+        node.jump_until=0.
+        edges(now-10_000_000,step,(.42,0.,0.));state,_=node.evaluate();assert state[3]-state[2]==pytest.approx(.1)
     finally:node.destroy_node()
 
 def test_no_return_beams_accumulate_into_detection_and_local_map(ros):

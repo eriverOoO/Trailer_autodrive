@@ -147,6 +147,7 @@ class ParkingObjectDiagnostic(Node):
             self.get_logger().warning(f'Image conversion failed: {exc}', throttle_duration_sec=5)
             return
         candidates, pixels, scan, matched = [], None, None, []
+        detector_ran = False
         try:
             if not self.image_fresh(message):
                 raise ValueError('Image timestamp stale/future/missing')
@@ -154,13 +155,16 @@ class ParkingObjectDiagnostic(Node):
                           detect_candidates(image, **self.detector_options))
             if not self.image_fresh(message):
                 raise ValueError('Image became stale during inference')
+            detector_ran = True
             pixels, status = self.scan_pixels(message, image)
             scan = self.selected_scan
             if scan is not None:
                 paired_pixels, scan_xy, indices = self.projection.projected_returns(scan, return_indices=True)
                 matched = associate_candidates(candidates, paired_pixels, scan_xy, beam_indices=indices)
         except (ValueError, RuntimeError) as exc:
-            candidates, pixels, scan, matched = [], None, None, []
+            if not detector_ran:
+                candidates = []
+            pixels, scan, matched = None, None, []
             status = str(exc)
             self.get_logger().warning(status, throttle_duration_sec=5)
         measured = self.projection_source == 'measured'
@@ -174,6 +178,8 @@ class ParkingObjectDiagnostic(Node):
             'preview_match_count': len(matched) if estimated else 0,
             'detector_backend': self.detector_backend,
             'image_stamp_ns': stamp_ns(message),
+            # False when the frame was stale or inference failed: no detections is then not evidence.
+            'detector_ran': detector_ran,
             'scan_stamp_ns': stamp_ns(scan) if scan is not None else None,
             'scan_frame': scan.header.frame_id if scan is not None else None,
             'image_candidates': [{'label': item.label, 'confidence': item.confidence,

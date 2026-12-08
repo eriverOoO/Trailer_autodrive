@@ -134,8 +134,9 @@ class CameraAssociationEvidence:
                       and type(c.get('confidence')) in (float, int) and c['confidence'] >= minimum
                       and isinstance(c.get('box_xywh'), list) and len(c['box_xywh']) == 4
                       and c['box_xywh'][2] >= minimum_width_px for c in candidates)
-            # Only a frame without any detection counts against a structure.
-            if not car and candidates:
+            # Only a frame the detector actually ran on, without any detection, counts against
+            # a structure; stale or failed frames carry no evidence.
+            if not car and (candidates or data.get('detector_ran') is not True):
                 return
             tf = self.association_buffer.lookup_transform('odom', frame, Time(nanoseconds=stamp)).transform
             q = tf.rotation

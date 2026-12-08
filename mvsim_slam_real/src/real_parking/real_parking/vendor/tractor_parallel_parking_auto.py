@@ -66,7 +66,7 @@ class AutoParking(Node):
                   'survey_before_parking':False,'planner_timeout':35.,'beam_gap_filling':True,
                   'slot_length':5.8,'slot_width':2.,'gap_min_length':0.,'search_stop_on_unknown':True,'search_steer_limit_deg':8.,'search_steer_sign':1.,'search_steer_deadband_deg':0.,'search_steer_lateral_gain':.25,'search_heading_limit_deg':15.,'warning_angle_deg':30.,'emergency_angle_deg':35.,
                   'max_replans':3,'blocked_debug_directory':'',
-                  'enable_pose_freshness_stop':False,'localization_source':'local'}
+                  'enable_pose_freshness_stop':False,'localization_source':'local','fixed_map_frame':True}
         for k,v in defaults.items():self.declare_parameter(k,v)
         if self.get_parameter('parking_side').value not in ('left','right'):
             raise ValueError('parking_side must be left or right')
@@ -519,7 +519,9 @@ class AutoParking(Node):
         Motor runs use Cartographer without global optimization, so map->odom should
         stay fixed. The first value after WAIT_FOR_LOCALIZATION becomes the reference;
         a missing value (older estimator, state loss) is left to the state checks.
+        Plan-only runs with global optimization on (fixed_map_frame false) are not stopped.
         """
+        if not self.get_parameter('fixed_map_frame').value:return False
         current=getattr(self.est,'map_from_odom',None)
         if current is None:return False
         current=np.asarray(current,dtype=float)

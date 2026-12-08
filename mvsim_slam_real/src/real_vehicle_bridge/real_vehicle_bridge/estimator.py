@@ -26,7 +26,7 @@ def ns(stamp):return stamp.sec*10**9+stamp.nanosec
 class StateEstimator(Node):
     def __init__(self,**kwargs):
         super().__init__('state_estimator',**kwargs)
-        for k,v in {'geometry_file':'','pose_timeout':.3,'imu_timeout':.15,'scan_timeout':.4,'map_timeout':2.5,'require_tractor_imu':True,'no_return_free_range':3.}.items():self.declare_parameter(k,v)
+        for k,v in {'geometry_file':'','pose_timeout':.3,'imu_timeout':.15,'scan_timeout':.4,'map_timeout':2.5,'require_tractor_imu':True,'no_return_free_range':3.,'jump_hold_s':2.}.items():self.declare_parameter(k,v)
         self.vehicle=VehicleGeometry(self.get_parameter('geometry_file').value);g=self.vehicle.values
         self.gyro=GyroYaw();self.gyro.bias=float(g['trailer_gyro_bias_rad_s']);self.gyro.bias_sigma=None
         self.aligned=bool(g['initial_alignment_confirmed']);self.biased=bool(g['trailer_bias_confirmed']);self.initial_phi=float(g['initial_articulation_rad'])
@@ -36,7 +36,7 @@ class StateEstimator(Node):
         if not 0<=self.free_range<=12:raise ValueError('no_return_free_range must be within 0..12 m')
         self.pending_scans=deque(maxlen=40);self.free_layer=None;self.occupied_cache=None
         self.buffer=Buffer();self.listener=TransformListener(self.buffer,self);self.dynamic=TransformBroadcaster(self)
-        self.imu_wall=0.;self.tractor_wall=0.;self.scan_wall=0.;self.match_wall=0.;self.match_stamp=0;self.scan=None;self.map=None;self.map_wall=0.;self.state=None;self.last_pose=None;self.last_pose_ns=0;self.pose_history=[];self.tf_packets={};self.pose_fault=None;self.map_from_odom=None;self.error='waiting SLAM/IMU'
+        self.imu_wall=0.;self.tractor_wall=0.;self.scan_wall=0.;self.match_wall=0.;self.match_stamp=0;self.scan=None;self.map=None;self.map_wall=0.;self.state=None;self.last_pose=None;self.last_pose_ns=0;self.pose_history=[];self.tf_packets={};self.pose_fault=None;self.map_from_odom=None;self.jump_until=0.;self.error='waiting SLAM/IMU'
         self.pub=self.create_publisher(String,'/parking/state',100);self.status=self.create_publisher(String,'/tractor/localization/status',20)
         self.tracking_pub=self.create_publisher(RosPath,'/parking/tracking_path',10);self.tracking=RosPath();self.tracking.header.frame_id='map';self.tracking_stamp=0
         self.tractor_pose=self.create_publisher(PoseStamped,'/parking/tractor_slam_pose',20);self.trailer_pose=self.create_publisher(PoseStamped,'/parking/trailer_pose',20)
@@ -168,8 +168,11 @@ class StateEstimator(Node):
             previous=self.last_pose;self.last_pose=local.copy();previous_ns,self.last_pose_ns=self.last_pose_ns,stamp
             if previous is not None:
                 dt=(stamp-previous_ns)/1e9;dp=np.linalg.norm(local[:2]-previous[:2]);da=abs(math.atan2(math.sin(theta-previous[2]),math.cos(theta-previous[2])))
-                # Raised once: the reference already follows the new pose, so this never latches.
-                if dp>.15 or da>math.radians(5):raise ValueError('SLAM local pose jump')
+                # The reference follows the new pose, so the fault clears by itself after jump_hold_s.
+                # The hold outlasts the parking node's 1 s state-loss hold, so a jump while moving
+                # always becomes an emergency stop even if a consumer misses one message.
+                if dp>.15 or da>math.radians(5):
+                    self.jump_until=wall+self.get_parameter('jump_hold_s').value;raise ValueError('SLAM local pose jump')
                 self.measured_speed=float(dp/max(dt,1e-9))
         elif stamp<self.last_pose_ns:raise ValueError('SLAM clock reversed')
         # Fallback pairing source when /tf delivery was missed: map->odom at the same stamp.
@@ -191,6 +194,7 @@ class StateEstimator(Node):
         ty_local=self.gyro.at(stamp)
         if ty_local is None:raise ValueError('gyro/SLAM integration interval unavailable')
         if abs(math.atan2(math.sin(ty_local-local[2]),math.cos(ty_local-local[2])))>=math.radians(35):raise ValueError('articulation emergency limit')
+        if wall<self.jump_until:raise ValueError('SLAM local pose jump (holding)')
         ty=math.atan2(math.sin(ty_local+mfo[2]),math.cos(ty_local+mfo[2]))
         self.map_from_odom=mfo
         return np.r_[pose,ty],stamp
