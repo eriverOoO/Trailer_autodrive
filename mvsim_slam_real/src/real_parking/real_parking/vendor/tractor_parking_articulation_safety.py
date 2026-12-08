@@ -37,8 +37,9 @@ class ArticulationSafety:
         p=self.predicted_now(state,stamp,now)
         info['predicted_now_phi_deg']=math.degrees(wrap(p[2]-p[3]))
         last=self.history[-1][2] if self.history else 0.
-        lo=max(-self.geometry.max_steer,last-.9*dt)
-        hi=min(self.geometry.max_steer,last+.9*dt)
+        rate=getattr(self.geometry,'steer_rate',.9)
+        lo=max(-self.geometry.max_steer,last-rate*dt)
+        hi=min(self.geometry.max_steer,last+rate*dt)
         # beta(t) under constant steering is scalar and order-preserving with
         # steering in this envelope. Test the entire prediction, not its end.
         def safe(delta):

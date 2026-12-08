@@ -112,5 +112,6 @@ class Controller:
             delta-=1.5*phi_error
         self.terms.update(articulation_term_deg=math.degrees(delta-before_articulation),preclip_deg=math.degrees(delta))
         delta=float(np.clip(delta,-self.geometry.max_steer,self.geometry.max_steer))
-        delta=float(np.clip(delta,self.last_delta-.9*dt,self.last_delta+.9*dt));self.last_delta=delta
+        rate=getattr(self.geometry,'steer_rate',.9)
+        delta=float(np.clip(delta,self.last_delta-rate*dt,self.last_delta+rate*dt));self.last_delta=delta
         return v,delta,False

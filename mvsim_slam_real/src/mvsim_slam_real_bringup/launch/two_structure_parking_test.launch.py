@@ -36,8 +36,11 @@ def nodes(context):
                        or not all(base.enabled(context, name) for name in
                                   ('enable_tractor_imu', 'enable_trailer_imu', 'enable_lidar', 'enable_slam'))):
         raise RuntimeError('field_auto requires the full LiDAR/SLAM and dual-IMU automatic stack')
-    if field_auto and actuation and not require_camera:
-        raise RuntimeError('LiDAR-only automatic parking validation cannot enable actuation')
+    # Mode 6 may drive on LiDAR alone (team decision 2026-12-08); without actuation it is the
+    # motor-isolated validation below.
+    if field_auto and actuation:
+        if not value('arduino_port') or not Path(value('arduino_port')).exists():
+            raise RuntimeError('field_auto requires a connected Arduino port')
     if base.enabled(context, 'enable_vision'):
         raise RuntimeError('Use this test camera_path/image_topic, not the legacy enable_vision launch')
     camera_aid = survey and base.enabled(context, 'survey_camera_aid')
@@ -46,7 +49,8 @@ def nodes(context):
     vision_enabled = diagnostic and (not survey or require_camera or (camera_aid and has_calibration))
     if not survey and not vision_enabled and require_camera:
         raise RuntimeError('require_camera needs enable_camera_diagnostic')
-    if field_auto and actuation and not has_calibration:
+    # Camera mode 5 drives only with a measured calibration; LiDAR-only mode 6 needs none.
+    if field_auto and actuation and require_camera and not has_calibration:
         raise RuntimeError('Automatic motor parking requires a measured camera–LiDAR calibration_file')
     if survey and diagnostic and require_camera and not has_calibration:
         raise RuntimeError('Camera–LiDAR hand-push requires a measured calibration_file')
@@ -88,17 +92,16 @@ def nodes(context):
     controller_parameters = []
     command_remappings = []
     if field_auto:
-        # Dec 4 field measurements: lowest measured duty (both directions), and
-        # the smaller of the two mechanical steering limits for the planner.
+        # Dec 4 field measurements: lowest measured duty (both directions). The steering
+        # limit comes from controller.yaml (step 7 wheel angles) in launch_nodes.
         geometry = yaml.safe_load(Path(value('geometry_file')).read_text())
         geometry.update(forward_velocity=.10, reverse_velocity=.10,
-                        maximum_steering_angle=min(geometry['maximum_steering_angle'], math.radians(12.2)),
                         steering_rate_limit=min(geometry['steering_rate_limit'], math.radians(20.)))
         path = Path(value('output_directory'))/'field_vehicle_geometry.yaml'
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(yaml.safe_dump(geometry))
         geometry_override = str(path)
-        controller_parameters = [{'drive_pwm': 35, 'left_steering_full_scale_deg': 14.2}]
+        controller_parameters = [{'drive_pwm': 35}]
         if not actuation:
             command_remappings = [('/parking/request_cmd_vel', '/parking/field_test/request_cmd_vel'),
                                   ('/topic_control_signal', '/parking/field_test/blocked_motor_output')]
@@ -110,7 +113,8 @@ def nodes(context):
         actions = base.launch_nodes(context, parking_executable='two_structure_parking_test',
                                     parking_parameters=parameters, geometry_override=geometry_override,
                                     controller_parameters=controller_parameters,
-                                    command_remappings=command_remappings)
+                                    command_remappings=command_remappings,
+                                    local_slam_only=field_auto)
     else:
         share = Path(get_package_share_directory('mvsim_slam_real_bringup'))
         actions = [Node(package='real_parking', executable='two_structure_parking_test',
@@ -134,7 +138,8 @@ def nodes(context):
             launch_arguments={'lidar_port': port, 'scan_topic': '/lidar_raw',
                               'enable_rviz': 'false'}.items())]))
     if vision_enabled:
-        actions.append(camera_diagnostic(value, backend))
+        # Mode 6 drives on LiDAR alone: a missing model or runtime only skips the camera aid.
+        actions.append(camera_diagnostic(value, backend, optional=not require_camera))
     return actions
 
 

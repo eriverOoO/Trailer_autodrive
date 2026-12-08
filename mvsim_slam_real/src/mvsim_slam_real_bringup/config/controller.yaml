@@ -5,6 +5,10 @@ control_adapter:
     motor_scale_pwm_per_m_s: 1000.0
     motor_scale_confirmed: true
     steering_sign: -1.0
+    # Dec 4 measurement: wheel angle at steering step 7 on each side. The adapter maps the
+    # planner's angle through these, and launch caps the planner at the smaller one.
+    left_steering_full_scale_deg: 14.2
+    right_steering_full_scale_deg: 12.2
     left_motor_sign: 1.0
     right_motor_sign: 1.0
     polarity_confirmed: true

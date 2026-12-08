@@ -1,8 +1,9 @@
 status: PROVISIONAL — measure before actuation
 # Body dimensions updated by user (2026-10-26).
 # Retain prior edge-to-axle, hitch-clearance and edge-to-sensor measurements.
-# Tractor rear axle measured 0.22m ahead of body rear. Recheck the 0.55m wheelbase.
-# Trailer axle measured 0.19m ahead of body rear.
+# Rear overhang (body rear to rear axle) re-measured 2026-12-04: 0.22 m (was 0.19 m),
+# on both bodies (confirmed 2026-12-08). Wheelbase 0.55 m: to be re-measured axle to axle.
+# Trailer axle 0.22 m ahead of body rear.
 # Sensor mounts and control values remain provisional.
 tractor_length: 0.99
 tractor_width: 0.55
@@ -20,8 +21,8 @@ tractor_steering_axis:
 - 0.0
 - 0.0
 trailer_axle_position:
-# -0.99 / 2 + 0.19, relative to trailer body centre.
-- -0.305
+# -0.99 / 2 + 0.22, relative to trailer body centre.
+- -0.275
 - 0.0
 - 0.0
 hitch_position:
@@ -29,8 +30,8 @@ hitch_position:
 - -0.645
 - 0.0
 - 0.0
-# Hinge to axle: 0.06 + 0.99 - 0.19.
-hitch_to_axle_distance: 0.86
+# Hinge to axle: 0.06 + 0.99 - 0.22.
+hitch_to_axle_distance: 0.83
 # Straight body-to-body gap; hitch is NOT at its midpoint.
 connection_length: 0.21
 tractor_rear_to_hitch_distance: 0.15

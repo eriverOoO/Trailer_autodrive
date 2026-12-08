@@ -56,7 +56,7 @@ class RosLink:
         from tf2_ros import Buffer, TransformListener
         from nav_msgs.msg import OccupancyGrid, Path as RosPath
         from sensor_msgs.msg import Image, LaserScan
-        from std_msgs.msg import String
+        from std_msgs.msg import Bool, String
         from std_srvs.srv import Trigger
         self.rclpy, self.Trigger = rclpy, Trigger
         rclpy.init()
@@ -84,6 +84,8 @@ class RosLink:
         self.node.create_subscription(LaserScan, '/scan', lambda m: self.store('scan', m), qos_profile_sensor_data)
         self.clients = {name: self.node.create_client(Trigger, '/parking_test/'+name)
                         for name in ('start_search', 'start_parking', 'stop')}
+        self.emergency_pub = self.node.create_publisher(Bool, '/parking/emergency_stop', 1)
+        self.stop_message = Bool(data=True)
 
     def store(self, key, message):
         if hasattr(message, 'data') and isinstance(message.data, str):
@@ -245,11 +247,11 @@ class TestWindow:
         self.guide.configure(state='disabled')
         self.primary_button.configure(text=core.primary_action(self.vars['mode'].get())[1])
         field_auto = self.vars['mode'].get() == 'lidar_field_auto'
-        self.stop_button.configure(text='검증 정지' if field_auto else '정지')
+        self.stop_button.configure(text='비상정지' if field_auto else '정지')
         survey = core.MODES[self.vars['mode'].get()][1].get('survey_only') == 'true'
         if survey or field_auto:
             self.vars['enable_actuation'].set(False)
-        self.actuation.configure(state='disabled' if survey or field_auto or self.ui_running else 'normal')
+        self.actuation.configure(state='disabled' if survey or self.ui_running else 'normal')
         self.sequence_button.configure(state='disabled' if survey or field_auto or self.ui_running else 'normal')
 
 
@@ -260,7 +262,7 @@ class TestWindow:
             self.actuation.configure(state='disabled')
             self.mode_hint.configure(text=('IMU 없이 손밀기 · 트레일러 직선 가정 참고 계획' if survey else '손으로 밀기 · 모터 출력 없이 경로 계획까지'))
         elif field_auto:
-            self.mode_hint.configure(text='저속 전진·자동 정지·경로 계획 검증 · 모터 출력 꺼짐')
+            self.mode_hint.configure(text='저속 전진 · 자동 정지 · 경로 계획 · 주차 (실차 출력 허용을 끄면 검증)')
         else:
             self.mode_hint.configure(text='실차를 움직이려면 실차 출력 허용을 켜세요.')
 
@@ -377,6 +379,8 @@ class TestWindow:
         if self.process_kind == 'sequence':
             self.terminate()
         else:
+            if self.ros is not None and self.ui_running and self.running_mode() == 'lidar_field_auto':
+                self.ros.emergency_pub.publish(self.ros.stop_message)
             self.service('stop')
 
     def save(self, settings):
@@ -522,7 +526,7 @@ class TestWindow:
             if status and not status.get('field_auto'):
                 status = None
             text, color = core.field_auto_status(
-                status, actuation=bool((self.running_settings or {}).get('enable_actuation')))
+                status, actuation=self.ui_running and bool((self.running_settings or {}).get('enable_actuation')))
             self.manual_alert.configure(text=text, bg=color)
             return
         now = time.monotonic()

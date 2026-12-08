@@ -23,8 +23,8 @@ def test_measured_hinge_gap_and_overall_length():
     assert g.values['tractor_rear_axle_position'][0]-p0[:,0].min() == pytest.approx(.22)
     assert g.values['tractor_steering_axis'][0]-g.values['tractor_rear_axle_position'][0] == pytest.approx(.55)
     assert g.hitch_offset == pytest.approx(.37)
-    assert g.values['trailer_axle_position'][0] + .99/2 == pytest.approx(.19)
-    assert g.values['hitch_to_axle_distance'] == pytest.approx(.86)
+    assert g.values['trailer_axle_position'][0] + .99/2 == pytest.approx(.22)
+    assert g.values['hitch_to_axle_distance'] == pytest.approx(.83)
     assert p0[:,0].min()-hinge == pytest.approx(.15)
     assert hinge-p1[:,0].max() == pytest.approx(.06)
     assert p0[:,0].min()-p1[:,0].max() == pytest.approx(.21)
@@ -72,3 +72,21 @@ def test_gyro_gap_backward_and_nonfinite_stop():
     for second,value in [(40_000_000,.1),(0,.1),(10_000_000,float('nan'))]:
         g=GyroYaw();g.bias=0.;g.push(1_000_000_000,.1,-1);g.push(1_000_000_000+second,value,-1)
         assert g.fault and g.at(1_000_000_000) is None
+
+
+def test_tracking_and_articulation_safety_use_the_actuator_steering_rate():
+    import math
+    import numpy as np
+    from real_vehicle_bridge.geometry import VehicleGeometry
+    from dataclasses import replace
+    from real_parking import bootstrap  # noqa: F401  (vendor modules on sys.path)
+    from tractor_parking_articulation_safety import ArticulationSafety
+    path = Path(__file__).resolve().parents[1]/'src/mvsim_slam_real_bringup/config/vehicle_geometry.yaml'
+    vehicle = VehicleGeometry(str(path))
+    model = vehicle.model()
+    assert model.steer_rate == vehicle.values['steering_rate_limit']
+    slow = replace(model, steer_rate=math.radians(20.))
+    safety = ArticulationSafety(slow)
+    safety.record(0., -.1, 0.)
+    _, delta, _ = safety.project(np.zeros(4), -.1, math.radians(10.), 0., 0.)
+    assert delta == pytest.approx(math.radians(2.))     # 20 deg/s over the 0.1 s tick
