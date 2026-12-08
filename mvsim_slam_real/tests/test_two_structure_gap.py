@@ -291,6 +291,16 @@ def test_camera_aid_cannot_switch_a_held_field_bay_and_scales_to_many_sightings(
     assert aided.target.length != pytest.approx(plain.target.length)
     assert held.target.length == pytest.approx(plain.target.length)
     assert np.allclose(held.target.center, plain.target.center)
+    # Missed or doubtful camera frames never veto what LiDAR confirmed: images that saw no car
+    # at both parked cars leave the LiDAR choice, its target and its reason unchanged.
+    missed = [(x, 0., 0., False) for x in (0., .2, .4, .6, 5.2, 5.4, 5.6, 5.8)]
+    for sightings in (missed, missed+seen[:2]):
+        doubted = observe_two_structure_gap(grid, np.zeros(3), PairConfig(min_gap_length=2.6),
+                                            camera_sightings=sightings, **kw)
+        assert not doubted.camera_aid and doubted.target is not None
+        assert doubted.target.length == pytest.approx(plain.target.length)
+        assert np.allclose(doubted.target.center, plain.target.center)
+        assert doubted.reason == plain.reason
     # 3000 sightings (the lifetime cap) stay cheap on the control thread.
     many = np.c_[np.linspace(-50., 50., 3000), np.zeros(3000), np.zeros(3000), np.ones(3000)]
     car = np.array([[x, 1.2] for x in np.arange(0., .6, .05)])
