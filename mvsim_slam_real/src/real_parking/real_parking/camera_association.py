@@ -1,6 +1,7 @@
 """Timestamped calibrated camera–LiDAR evidence shared by the parking tests."""
 
 import json
+import math
 import time
 
 import numpy as np
@@ -35,6 +36,7 @@ class CameraAssociationEvidence:
         self.camera_scan_stamp_ns = 0
         self.camera_reason = 'waiting for calibrated camera / LiDAR associations'
         self.camera_evidence = []
+        self.camera_sightings = []
         self.last_association_key = None
 
     def camera_ready(self):
@@ -53,6 +55,7 @@ class CameraAssociationEvidence:
             if not isinstance(data, dict):
                 raise ValueError('invalid camera association message')
             self.camera_reason = data.get('reason', 'invalid camera correspondence')
+            self.record_sighting(data)
             if data.get('calibrated') is not True or data.get('valid') is not True:
                 self.camera_valid = False
                 return
@@ -114,6 +117,49 @@ class CameraAssociationEvidence:
         except (KeyError, TypeError, ValueError, TransformException) as exc:
             self.camera_valid = False
             self.camera_reason = str(exc)
+
+    def record_sighting(self, data, frame='laser_frame', minimum_width_px=200):
+        """Approximate camera aid: keep (LiDAR pose in odom, car seen?) per image.
+
+        Needs no calibration; a failure here only drops this sighting.
+        """
+        try:
+            stamp = data['image_stamp_ns']
+            candidates = data.get('image_candidates')
+            if type(stamp) is not int or stamp <= 0 or not isinstance(candidates, list):
+                return
+            labels = self.get_parameter('camera_object_labels').value
+            minimum = self.get_parameter('camera_min_confidence').value
+            car = any(isinstance(c, dict) and c.get('label') in labels
+                      and type(c.get('confidence')) in (float, int) and c['confidence'] >= minimum
+                      and isinstance(c.get('box_xywh'), list) and len(c['box_xywh']) == 4
+                      and c['box_xywh'][2] >= minimum_width_px for c in candidates)
+            # Only a frame without any detection counts against a structure.
+            if not car and candidates:
+                return
+            tf = self.association_buffer.lookup_transform('odom', frame, Time(nanoseconds=stamp)).transform
+            q = tf.rotation
+            heading = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
+            now = time.monotonic()
+            lifetime = self.get_parameter('camera_evidence_lifetime_s').value
+            self.camera_sightings = [entry for entry in self.camera_sightings if now-entry[0] <= lifetime][-2999:]
+            self.camera_sightings.append((now, tf.translation.x, tf.translation.y, heading, car))
+        except (KeyError, TypeError, ValueError, TransformException):
+            return
+
+    def sightings_in_map(self, frame):
+        now = time.monotonic()
+        lifetime = self.get_parameter('camera_evidence_lifetime_s').value
+        self.camera_sightings = [entry for entry in self.camera_sightings if now-entry[0] <= lifetime]
+        if not self.camera_sightings:
+            return []
+        tf = self.association_buffer.lookup_transform(frame, 'odom', Time()).transform
+        q = tf.rotation
+        rotation = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
+        entries = np.array([entry[1:4] for entry in self.camera_sightings], dtype=float)
+        xy = transform_points(entries[:, :2], tf)[:, :2]
+        return [(float(x), float(y), float(h+rotation), entry[4])
+                for (x, y), h, entry in zip(xy, entries[:, 2], self.camera_sightings)]
 
     def evidence_in_map(self, frame):
         now = time.monotonic()

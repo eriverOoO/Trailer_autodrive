@@ -76,6 +76,7 @@ class PairObservation(GapObservation):
     components: tuple = ()
     free_fraction: float = 0.0
     camera_confirmed: bool = False
+    camera_aid: bool = False           # approximate camera sightings saw a car at both structures
     rear_wall: bool = False            # bay inner edge set by a measured wall/boundary
     rear_depth_m: float | None = None  # entrance -> measured rear boundary
     walls: tuple = ()                  # long occupied runs (walls) in the left window
@@ -83,6 +84,29 @@ class PairObservation(GapObservation):
     narrow: bool = False
     interior_recheck: bool = False
     rejected_pairs: tuple = ()         # (gap_length_m or None, reason) of pairs not used
+
+
+def camera_sees_structure(points, sightings, lateral=(.5, 1.8), half_length=.35,
+                          minimum_cars=3, minimum_ratio=.6):
+    """Approximate camera aid that needs no camera-LiDAR calibration.
+
+    The camera looks roughly to the left of the LiDAR. Each sighting (x, y, heading, car)
+    is the LiDAR pose at an image time and whether the detector saw a ride-on car; it
+    covers a strip half_length along the heading, lateral metres to the left. A structure
+    is seen as a car when enough car sightings, and mostly car sightings, cover it.
+    On the 2026-12-01 recording a car image had map cells in this strip in 79% of frames,
+    an empty image in 4%. Aid only: it never gates detection, planning or motion.
+    """
+    points = np.asarray(points, dtype=float)
+    cars = empty = 0
+    for x, y, heading, car in sightings:
+        c, s = math.cos(heading), math.sin(heading)
+        dx, dy = points[:, 0]-x, points[:, 1]-y
+        along, left = c*dx+s*dy, -s*dx+c*dy
+        if np.count_nonzero((np.abs(along) < half_length) & (left > lateral[0]) & (left < lateral[1])) >= 3:
+            cars += bool(car)
+            empty += not car
+    return cars >= minimum_cars and cars >= minimum_ratio*(cars+empty)
 
 
 def same_bay(first, second, *, center_limit=.15, length_limit=.20):
@@ -289,7 +313,7 @@ def connected_wall_returns(grid, points, along, minimum_length):
 
 def observe_two_structure_gap(grid, road_pose, config=PairConfig(), *,
                               camera_evidence=(), require_camera=True, minimum_goal_width=0.,
-                              minimum_plan_length=None):
+                              minimum_plan_length=None, camera_sightings=()):
     """Measure left-side facing edges; bay depth from a measured rear wall or configured.
 
     Heading is the line between the two road-facing structure anchors, bounded
@@ -413,6 +437,8 @@ def observe_two_structure_gap(grid, road_pose, config=PairConfig(), *,
             below_plan_length = survey and length < minimum_plan_length
             camera = bool(camera_evidence) and camera_confirms_pair(
                 (first, second), camera_evidence, config.camera_match_distance_m)
+            aid = bool(camera_sightings) and all(camera_sees_structure(points, camera_sightings)
+                                                 for points in (first, second))
             entrance = float((one[:, 1].min()+two[:, 1].min())/2-pad)
             # Nearest wall cell behind the entrance inside the gap span is the rear boundary;
             # the bay's inner edge sits on it when within slot_width.
@@ -461,6 +487,8 @@ def observe_two_structure_gap(grid, road_pose, config=PairConfig(), *,
                 reason = 'two structures and observed free interior confirmed'
             elif survey:
                 reason = 'LiDAR roadside pair and observed free interior confirmed'
+                if aid:
+                    reason += '; camera aid saw cars at both structures'
             else:
                 reason = 'LiDAR-only test: camera confirmation bypassed'
             observation = PairObservation(
@@ -469,7 +497,7 @@ def observe_two_structure_gap(grid, road_pose, config=PairConfig(), *,
                 obstacle_intervals=((float(one[:, 0].min()-pad), start),
                                     (end, float(two[:, 0].max()+pad))),
                 lidar_target=target, components=(first, second), free_fraction=fraction,
-                camera_confirmed=camera, rear_wall=depth is not None, rear_depth_m=depth,
+                camera_confirmed=camera, camera_aid=aid, rear_wall=depth is not None, rear_depth_m=depth,
                 walls=tuple(walls), structures=len(components),
                 reason=reason, narrow=narrow,
                 # Give an established survey candidate time to recover from a small return.
@@ -492,7 +520,7 @@ def observe_two_structure_gap(grid, road_pose, config=PairConfig(), *,
         result = min(choices, key=lambda obs: (not obs.lidar_target.depth_observed, distance(obs)))
         if survey:
             # Camera evidence breaks ties between nearby, equally observed bays.
-            supported = [obs for obs in choices if obs.camera_confirmed
+            supported = [obs for obs in choices if (obs.camera_confirmed or obs.camera_aid)
                          and obs.lidar_target.depth_observed == result.lidar_target.depth_observed
                          and distance(obs) <= distance(result)+.35]
             if supported:

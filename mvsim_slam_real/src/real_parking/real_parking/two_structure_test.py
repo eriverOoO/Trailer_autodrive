@@ -311,10 +311,15 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
         except (ValueError, TransformException) as exc:
             self.camera_reason = str(exc)
             evidence = []
+        try:
+            sightings = self.sightings_in_map(message.header.frame_id)
+        except (ValueError, TransformException):
+            sightings = []
         grid = grid_from_message(message)
         observation = observe_two_structure_gap(
             grid, road_pose, config,
-            camera_evidence=evidence, require_camera=self.get_parameter('require_camera').value,
+            camera_evidence=evidence, camera_sightings=sightings,
+            require_camera=self.get_parameter('require_camera').value,
             minimum_goal_width=minimum_goal_width, minimum_plan_length=minimum_plan_length)
         if self.field_auto and minimum_plan_length is not None:
             if (self.field_bay is not None and observation.target is not None
@@ -365,6 +370,7 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
             'valid': observation.target is not None,
             'lidar_pair_seen': target is not None,
             'camera_confirmed': observation.camera_confirmed,
+            'camera_aid': observation.camera_aid,
             'require_camera': self.get_parameter('require_camera').value,
             'lidar_only_motion': self.lidar_only_motion(),
             'camera_stream_ready': self.camera_ready(),

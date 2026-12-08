@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from pathlib import Path
+import math
 import sys
 
 import numpy as np
@@ -245,3 +246,23 @@ def test_inset_trims_an_object_near_one_end_despite_a_structure_cell_at_the_othe
     assert 2.6 <= inset.length < 3.7
     ends = inset.center[0]-inset.length/2, inset.center[0]+inset.length/2
     assert ends[0] > .175+.025 and ends[1] < 3.525-.025
+
+
+def test_camera_aid_marks_structures_the_camera_saw_as_cars_without_gating():
+    from real_parking.two_structure_gap import camera_sees_structure, observe_two_structure_gap, PairConfig
+    car = np.array([[x, 1.2] for x in np.arange(0., .6, .05)])
+    # LiDAR driving along +x; the camera looks left (+y), strip 0.5-1.8 m.
+    passing = [(x, 0., 0., True) for x in np.arange(-.2, .8, .1)]
+    assert camera_sees_structure(car, passing)
+    assert not camera_sees_structure(car, [(x, 0., 0., False) for x in np.arange(-.2, .8, .1)])
+    assert not camera_sees_structure(car, passing[:2])                  # too few sightings
+    assert not camera_sees_structure(car, [(x, 0., math.pi, True) for x in np.arange(-.2, .8, .1)])
+    mixed = passing[:4]+[(x, 0., 0., False) for x in np.arange(.2, .8, .1)]
+    assert not camera_sees_structure(car, mixed)                        # mostly empty images
+    grid, road = scene()
+    plain = lidar_observation(grid, road)
+    seen = [(x, y, h, True) for x, y, h in
+            [(*road[:2]+np.array([math.cos(road[2]), math.sin(road[2])])*d, road[2]) for d in np.arange(-3., 8., .1)]]
+    aided = observe_two_structure_gap(grid, road, PairConfig(), require_camera=False, camera_sightings=seen)
+    assert aided.camera_aid and not plain.camera_aid
+    assert (plain.target is None) == (aided.target is None)             # aid never gates

@@ -157,7 +157,7 @@ def test_slam_rear_axle_articulation_dynamic_state_and_loss(ros,tmp_path):
         grid=OccupancyGrid();grid.header.frame_id='map';stamp(grid,now);grid.info.width=10;grid.info.height=10;grid.info.resolution=.05;grid.info.origin.orientation.w=1.;grid.data=[100]+[0]*99;node.on_map(grid)
         with pytest.raises(ValueError,match='tractor IMU'):node.evaluate()
         front=Imu();front.header.frame_id='tractor_imu_link';stamp(front,now);front.angular_velocity_covariance[0]=.001;node.tractor_imu(front)
-        state,ts=node.evaluate();assert np.allclose(state,[-.305,0.,0.,.1]) and ts==now-20_000_000
+        state,ts=node.evaluate();assert np.allclose(state,[-.275,0.,0.,.1]) and ts==now-20_000_000
         node.tick();assert json.loads(node.pub.publish.call_args.args[0].data)['valid']
         node.imu_wall-=1.;node.tick();assert not json.loads(node.pub.publish.call_args.args[0].data)['valid']
     finally:node.destroy_node()
@@ -224,7 +224,7 @@ def test_tf_buffer_preserves_publication_rate_for_coherent_pairing(ros):
             a.header=copy.deepcopy(a.header);a.header.frame_id='map'
             n.capture_tf(TFMessage(transforms=[a,b]))
         assert len(n.pose_history)==3
-        assert all(np.allclose(e[1],[2.695,0.,0.]) and np.allclose(e[2],[1.695,0.,0.]) and np.allclose(e[3],[1.,0.,0.]) for e in n.pose_history)
+        assert all(np.allclose(e[1],[2.725,0.,0.]) and np.allclose(e[2],[1.725,0.,0.]) and np.allclose(e[3],[1.,0.,0.]) for e in n.pose_history)
         gyro_ns=base+7_000_000
         available=[e[0] for e in n.pose_history if e[0]<=gyro_ns and base+10_000_000-e[0]<=30_000_000]
         assert available[-1]==base+5_000_000

@@ -213,7 +213,9 @@ def launch_arguments(settings):
         raise ValueError(f'unknown mode {mode!r}')
     survey = MODES[mode][1].get('survey_only') == 'true'
     camera_required = MODES[mode][1].get('require_camera') == 'true'
-    camera = camera_required or mode == 'survey_camera'
+    # Mode 6 runs on LiDAR alone; a configured camera only adds an approximate aid.
+    camera_aid = mode == 'lidar_field_auto' and bool(str(settings.get('camera_path', '')).strip())
+    camera = camera_required or mode == 'survey_camera' or camera_aid
     args = {'development_mode': 'false', 'start_g6_driver': 'true', **MODES[mode][1]}
     manual = args.get('manual_survey') == 'true'
     if survey:
@@ -249,6 +251,8 @@ def launch_arguments(settings):
             model = ''
         if model:
             args['detector_model'] = model
+        if camera_aid:
+            args['allow_lidar_only_motion'] = 'true'
     else:
         args['enable_camera_diagnostic'] = 'false'
         if not survey:
@@ -292,6 +296,8 @@ EXPLANATIONS = [
     (r'pair confirmed; depth unobserved', '두 구조물 간격 확인 · 안쪽 깊이 일부 미관측',
      '계획기가 관측된 공간에서 진입 경로를 확인합니다.'),
     (r'two structures and observed free interior confirmed', '두 구조물과 공간 내부 확인 완료 (카메라 확인 포함)', ''),
+    (r'LiDAR roadside pair and observed free interior confirmed; camera aid saw cars at both structures',
+     'LiDAR 공간 확인 완료 · 카메라도 양쪽 차량을 확인(보조)', ''),
     (r'LiDAR roadside pair and observed free interior confirmed',
      'LiDAR 공간 확인 완료 · 양 끝 구조물과 내부 확인', ''),
     (r'gap found; occupied cells comprise ([\d.]+)% of bay interior',
