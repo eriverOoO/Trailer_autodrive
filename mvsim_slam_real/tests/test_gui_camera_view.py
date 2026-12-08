@@ -124,7 +124,7 @@ def test_field_auto_mode_and_status_use_automatic_search_and_motion():
     assert '차량 정지' in core.field_auto_status({'state': 'GAP_SEEN', 'field_hold': True}, True)[0]
     assert '주차 완료' in core.field_auto_status({'state': 'PARKED'}, True)[0]
     assert core.field_auto_status({'state': 'EXECUTE'}, actuation=True)[0] == '자동 주차 경로 추종 중'
-    # Without 실차 출력 허용 mode 6 is the motor-isolated validation.
+    # Without 실차 출력 허용 auto parking is the motor-isolated validation.
     settings['enable_actuation'] = False
     args = dict(arg.split(':=', 1) for arg in core.launch_arguments(settings))
     assert args['enable_actuation'] == 'false' and args['field_auto'] == 'true'

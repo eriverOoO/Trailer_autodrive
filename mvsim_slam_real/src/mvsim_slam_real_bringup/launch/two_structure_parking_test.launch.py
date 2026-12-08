@@ -49,7 +49,8 @@ def nodes(context):
     vision_enabled = diagnostic and (not survey or require_camera or (camera_aid and has_calibration))
     if not survey and not vision_enabled and require_camera:
         raise RuntimeError('require_camera needs enable_camera_diagnostic')
-    # Camera mode 5 drives only with a measured calibration; LiDAR-only mode 6 needs none.
+    # Only a launch that requires the camera needs a measured calibration; the GUI's auto
+    # parking mode uses the camera as an optional, calibration-free aid.
     if field_auto and actuation and require_camera and not has_calibration:
         raise RuntimeError('Automatic motor parking requires a measured camera–LiDAR calibration_file')
     if survey and diagnostic and require_camera and not has_calibration:
