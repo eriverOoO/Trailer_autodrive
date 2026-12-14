@@ -1,0 +1,10 @@
+{
+  "torch": "2.11.0+cu130",
+  "device": "cuda",
+  "tokens": 600,
+  "seed": 710,
+  "fov_x": 65.0,
+  "checkpoint_sha256": "79a16621928c2bf0ed04659218c55c01075e950507f40bb3332fb4c873d3e1dc",
+  "gpu": "NVIDIA GeForce RTX 4070 Laptop GPU",
+  "gpu_peak_allocated_bytes": 327981568
+}

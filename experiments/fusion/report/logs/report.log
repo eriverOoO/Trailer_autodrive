@@ -1,0 +1,5 @@
+A Counter({'controller_completed': 15, 'no_stable_bay': 9})
+B Counter({'no_stable_bay': 24})
+C Counter({'missing offline run': 24})
+D Counter({'no_stable_bay': 24})
+E Counter({'no_stable_bay': 24})
