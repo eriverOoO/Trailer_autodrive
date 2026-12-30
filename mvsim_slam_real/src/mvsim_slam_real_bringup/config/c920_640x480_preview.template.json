@@ -1,0 +1,51 @@
+{
+  "image_size": [
+    640,
+    480
+  ],
+  "camera_frame": "parking_left_camera_optical_frame",
+  "scan_frame": "laser_frame",
+  "camera_matrix": [
+    [
+      621.7491255260395,
+      0.0,
+      318.0107843520514
+    ],
+    [
+      0.0,
+      624.6344645814837,
+      240.40002639276858
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "distortion_coefficients": [
+    0.10491119522045962,
+    -0.2112818399079607,
+    -0.00047087111497890686,
+    -0.0006007887510950591,
+    0.0
+  ],
+  "left_mount_estimate": {
+    "forward_m": 0.0,
+    "left_m": 0.275,
+    "height_below_lidar_m": null,
+    "yaw_deg": 90.0,
+    "pitch_deg": 18.15,
+    "roll_deg": 0.0
+  },
+  "intrinsic_fit": {
+    "rms_px": 0.2511513629348284,
+    "views": 21,
+    "board": [
+      9,
+      6
+    ],
+    "square_mm": 25.0,
+    "coverage": 0.9375,
+    "k3_fixed": true
+  }
+}

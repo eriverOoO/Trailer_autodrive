@@ -72,7 +72,7 @@ def build(ui, root, map_size):
         label = ttk.Label(camera, text='대기 중', wraplength=570, justify='left', padding=(0, 7))
         label.pack(anchor='w', fill='x')
         setattr(ui, 'camera_'+name+'_label', label)
-    ttk.Label(camera, text='박스는 차체 후보입니다. 공간 확정 여부는 오른쪽의 공간 인식 상태를 확인하세요.',
+    ttk.Label(camera, text='청록은 투영점, 초록은 박스 안에서 선택한 연속 점군입니다. 전동차 모델에서 반복 대응한 점군으로 후보 선택을 돕습니다.',
               wraplength=570, style='Muted.TLabel').pack(anchor='w', pady=(8, 0))
 
     side = ttk.Frame(root, padding=(8, 6, 14, 12))
@@ -147,7 +147,7 @@ def build(ui, root, map_size):
             ('workspace', '워크스페이스'), ('lidar_port', 'LiDAR'),
             ('tractor_imu_port', '견인차 IMU'), ('trailer_imu_port', '트레일러 IMU'),
             ('camera_path', '카메라'), ('calibration_file', '카메라 보정'),
-            ('detector_model', '전동차 ONNX 모델'), ('detector_confidence', '차체 검출 신뢰도'),
+            ('detector_model', '카메라 검출 방식'), ('detector_confidence', '차체 검출 신뢰도'),
             ('arduino_port', 'Arduino'), ('slot_width', '주차 깊이(m)'),
             ('ROS_DOMAIN_ID', 'ROS_DOMAIN_ID'), ('ROS_LOCALHOST_ONLY', 'ROS_LOCALHOST_ONLY')]):
         ttk.Label(connections, text=label).grid(row=row, column=0, sticky='w', padx=(0, 8), pady=3)
@@ -155,16 +155,19 @@ def build(ui, root, map_size):
         if key == 'detector_model':
             ui.vars[key] = tk.StringVar(value=value or core.ORIGINAL_DETECTOR)
             entry = ttk.Combobox(connections, textvariable=ui.vars[key], width=30,
-                                 values=(core.ORIGINAL_DETECTOR, core.WHEELS_DETECTOR))
+                                 values=(core.ORIGINAL_DETECTOR, core.WHEELS_DETECTOR, core.PREVIEW_DETECTOR))
         else:
             ui.vars[key] = tk.StringVar(value=value)
             entry = ttk.Entry(connections, textvariable=ui.vars[key], width=30)
         entry.grid(row=row, column=1, sticky='ew', pady=3)
         ui.setting_widgets.append((entry, 'normal'))
     connections.columnconfigure(1, weight=1)
-    ttk.Label(connections, text='전동차 모델을 선택하거나 ONNX 경로를 입력하세요.\n'
+    preview = ttk.Button(connections, text='C920 장착 추정값 만들기 · 차체 대응 보조', command=ui.c920_preview)
+    preview.grid(row=12, column=0, columnspan=2, sticky='ew', pady=4)
+    ui.setting_widgets.append((preview, 'normal'))
+    ttk.Label(connections, text='모델이 없으면 색상·윤곽 진단을 선택하세요.\n'
               '주차 깊이 빈칸 = YAML 사용\nROS 도메인 변경 후에는 창을 다시 여세요.',
-              style='Muted.TLabel').grid(row=12, column=0, columnspan=2, sticky='w', pady=6)
+              style='Muted.TLabel').grid(row=13, column=0, columnspan=2, sticky='w', pady=6)
     ui.guide = tk.Text(tabs['배치 안내'], wrap='word', height=10, padx=8, pady=8,
                        relief='flat', state='disabled')
     guide_scroll = ttk.Scrollbar(tabs['배치 안내'], command=ui.guide.yview)

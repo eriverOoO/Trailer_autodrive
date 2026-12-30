@@ -164,3 +164,66 @@ class FieldController(Controller):
             else:
                 steering = np.clip(steering+change/3, -limit, limit)
         return steering[0]
+
+
+def stopping_sweep(state, speed, requested, previous, rate, geometry):
+    """Same 400 ms held-command envelope for preflight and live execution."""
+    from tractor_trailer_model import step
+    sweep = [state]
+    applied = previous
+    for _ in range(4):
+        applied = float(np.clip(requested, applied-rate*.1, applied+rate*.1))
+        state = step(state, speed, applied, .1, geometry)
+        sweep.append(state)
+    return sweep
+
+
+def preview_field_path(path, geometry, speed, rate, initial_steering, scales,
+                       grid, footprints, goal, target, hinge_limit):
+    """Dry-run one candidate on a fixed map with perfect pose feedback. No ROS I/O."""
+    from real_vehicle_bridge.adapter import AdapterConfig, Conversion
+    from tractor_parking_articulation_safety import ArticulationSafety
+    from tractor_trailer_model import step
+
+    tracker = FieldController(path, geometry, speed, rate, initial_steering)
+    guard = ArticulationSafety(geometry)
+    left, right = scales
+    adapter = Conversion(AdapterConfig(geometry.wheelbase, geometry.max_steer, rate, speed, speed,
+                                       left_steering_full_scale=left, right_steering_full_scale=right))
+    adapter.delta = previous = initial_steering
+    state = path.states[0].copy()
+    minimum = math.inf
+    # Include gear changes and bound a controller that fails to make progress.
+    for tick in range(math.ceil(1.5*path.length/(speed*.1))+path.gear_changes+20):
+        v, delta, done = tracker.command(state)
+        if done:
+            error = state-goal
+            if (np.linalg.norm(error[:2]) >= .10 or np.max(np.abs(wrap(error[2:]))) >= math.radians(5.)
+                    or abs(wrap(state[2]-state[3])) >= hinge_limit
+                    or not target.contains(footprints.world(state))):
+                raise RuntimeError('predicted final pose outside field tolerance')
+            return minimum, state
+        if not v:
+            # Skip the stationary gear-change dwell. Adapter holds the steering.
+            tracker.hold_until = 0.
+            tracker.last_delta = 0.
+            guard.record(tick*.1, 0., 0.)
+            continue
+        v, delta, info = guard.project(state, v, delta, tick*.1, tick*.1)
+        if info['stop']:
+            raise RuntimeError('predicted articulation stop')
+        tracker.last_delta = delta
+        sweep = stopping_sweep(state, v, delta, previous, rate, geometry)
+        previous = float(np.clip(delta, previous-rate*.1, previous+rate*.1))
+        guard.record(tick*.1, v, previous)
+        yaw_rate = v/geometry.wheelbase*math.tan(previous)
+        for _ in range(2):
+            level, _, _ = adapter.convert(v, yaw_rate, .05)
+            angle = -level*(left if level < 0 else right)/7
+            state = step(state, v, angle, .05, geometry)
+            sweep.append(state)
+        valid, distances = grid.validate_path(sweep, footprints)
+        if not valid:
+            raise RuntimeError(f'predicted clearance or hinge stop at {tick*.1:.1f}s')
+        minimum = min(minimum, float(distances.min()))
+    raise RuntimeError('field preview failed to finish')

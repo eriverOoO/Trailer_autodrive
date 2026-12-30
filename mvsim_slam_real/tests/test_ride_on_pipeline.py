@@ -175,3 +175,36 @@ def test_wrong_or_unconfident_class_does_not_accumulate_vehicle_evidence(factory
     message.data=json.dumps(payload)
     parking.on_associations(message)
     assert parking.camera_evidence==[]
+
+
+def test_estimated_c920_uses_real_detection_as_aid_only(factory):
+    """Real photo/inference with synthetic left scan and odometry."""
+    sys.path.insert(0, str(W/'tools'))
+    from c920_mount import estimate
+    from camera_perception_pkg.parking_objects import ScanProjection
+    vision, parking = factory(), factory('parking')
+    vision.projection = ScanProjection(estimate(12.5, 0.))
+    vision.projection_source = 'mount_estimate'
+    pose = TransformStamped()
+    pose.header.frame_id, pose.child_frame_id = 'odom', 'laser_frame'
+    pose.transform.rotation.w = 1.
+    parking.association_buffer.set_transform_static(pose, 'SYNTHETIC_ONLY')
+    for i in range(2):
+        now = vision.get_clock().now().nanoseconds
+        message = stamped(CvBridge().cv2_to_imgmsg(cv2.imread(str(CAPTURE)), encoding='bgr8'), now)
+        message.header.frame_id = vision.projection.camera_frame
+        scan = stamped(LaserScan(), now)
+        scan.header.frame_id = 'laser_frame'
+        scan.angle_min, scan.angle_increment = math.pi/2-.04, .02
+        scan.range_min, scan.range_max = .1, 12.
+        scan.ranges = [1.]*5
+        vision.recent_scans.append(scan)
+        vision.on_image(message)
+        association = vision.associations.publish.call_args.args[0]
+        payload = json.loads(association.data)
+        assert not payload['calibrated'] and not payload['valid'] and not payload['objects']
+        assert len(payload['assist_groups'][0]['scan_xy']) == 5
+        parking.on_associations(association)
+        assert len(parking.projected_in_odom()) == i
+        assert not parking.camera_valid and not parking.camera_evidence
+    assert not parking.test_motion_enabled

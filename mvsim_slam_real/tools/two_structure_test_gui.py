@@ -204,6 +204,37 @@ class TestWindow:
         self.root.after(33, self.tick)
 
     # --- settings / process -------------------------------------------------
+    def c920_preview(self):
+        from tkinter import messagebox, simpledialog
+        from c920_mount import estimate
+        height = simpledialog.askfloat('C920 · 640×480', 'LiDAR 스캔면에서 렌즈 중심까지 아래로 (cm)',
+                                       initialvalue=12.5, parent=self.root)
+        if height is None:
+            return
+        pitch = simpledialog.askfloat('C920 장착 방향', 'LiDAR 기준 하향각 (°) · 수평 0, 아래쪽 양수',
+                                      initialvalue=0., parent=self.root)
+        if pitch is None:
+            return
+        try:
+            data = estimate(height, pitch)
+            directory = CONFIG.parent/'trailer_parking'
+            directory.mkdir(parents=True, exist_ok=True)
+            path = directory/f'c920_assist_{height}cm_{pitch}deg.json'
+            if not path.exists():
+                with path.open('x', encoding='utf8') as f:
+                    json.dump(data, f, indent=2)
+            elif json.loads(path.read_text(encoding='utf8')) != data:
+                raise ValueError(f'기존 파일 내용이 다릅니다. 확인하세요. {path}')
+        except (OSError, ValueError) as exc:
+            messagebox.showerror('장착값 오류', str(exc), parent=self.root)
+            return
+        self.vars['calibration_file'].set(str(path))
+        self.vars['enable_actuation'].set(False)
+        messagebox.showinfo('투영 미리보기', f'높이차 {height} cm · 하향각 {pitch}°\n'
+                            '실차 출력을 껐습니다. 전동차 모델의 반복 대응은 후보 선택을 돕습니다.\n'
+                            '테스트 실행 후 정지 상태에서 초록 점이 차체에 겹치는지 확인하세요.',
+                            parent=self.root)
+
     def current_settings(self):
         values = {k: v.get() for k, v in self.vars.items() if k not in ('full_log', 'follow')}
         return dict(self.settings, **values)
@@ -634,6 +665,8 @@ class TestWindow:
             camera = ('확인됨' if observation.get('camera_confirmed') else '미확인')
             camera += (' · 필수' if observation.get('require_camera') else
                        ' · 참고용 (LiDAR만 주행 허용)' if observation.get('lidar_only_motion') else ' · 참고용')
+            if observation.get('projected_pair'):
+                camera = '양쪽 차체 점군 대응 · 후보 선택 보조'
             camera += '' if observation.get('camera_stream_ready') else ' · 카메라 스트림 없음'
             self.fields['camera'].config(text=camera)
         elif not status:
@@ -650,6 +683,8 @@ class TestWindow:
             if status.get('use_camera'):
                 if not observation:
                     self.fields['camera'].config(text='카메라–LiDAR 대응 대기')
+                elif observation.get('projected_pair'):
+                    self.fields['camera'].config(text='양쪽 차체 점군 대응 · 후보 선택 보조')
                 elif not status.get('require_camera'):
                     self.fields['camera'].config(text=('카메라 보조 · 두 구조물 확인'
                         if observation.get('camera_confirmed') else 'LiDAR 우선 · 카메라 확인 대기'))

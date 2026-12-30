@@ -37,7 +37,44 @@ class CameraAssociationEvidence:
         self.camera_reason = 'waiting for calibrated camera / LiDAR associations'
         self.camera_evidence = []
         self.camera_sightings = []
+        self.reset_projection_aid()
         self.last_association_key = None
+
+    def reset_projection_aid(self):
+        self.pending_projection = None
+        self.projected_groups = []
+
+    def accumulate_projection(self, key, received, groups):
+        """Two distinct images and scans must overlap in odom within one second."""
+        previous = self.pending_projection
+        if previous is not None and any(a <= b for a, b in zip(key, previous[0])):
+            return
+        self.pending_projection = (key, received, groups)
+        if previous is None or received-previous[1] > 1. or max(
+                a-b for a, b in zip(key, previous[0])) > 1_000_000_000:
+            return
+        from scipy.spatial import cKDTree
+        trees = [cKDTree(points) for points in previous[2]]
+        for points in groups:
+            if not any(np.mean(tree.query(points)[0] <= .12) >= .8 for tree in trees):
+                continue
+            center = points.mean(axis=0)
+            self.projected_groups = [(t, p) for t, p in self.projected_groups
+                                     if np.linalg.norm(p.mean(axis=0)-center) > .15][-63:]
+            self.projected_groups.append((received, points))
+
+    def projected_in_odom(self):
+        now = time.monotonic()
+        lifetime = self.get_parameter('camera_evidence_lifetime_s').value
+        self.projected_groups = [(t, p) for t, p in self.projected_groups if now-t <= lifetime]
+        return [p for _, p in self.projected_groups]
+
+    def projected_in_map(self, frame):
+        groups = self.projected_in_odom()
+        if not groups:
+            return []
+        tf = self.association_buffer.lookup_transform(frame, 'odom', Time()).transform
+        return [transform_points(points, tf)[:, :2] for points in groups]
 
     def camera_ready(self):
         return not self.get_parameter('require_camera').value or self.camera_stream_ready()
@@ -56,7 +93,13 @@ class CameraAssociationEvidence:
                 raise ValueError('invalid camera association message')
             self.camera_reason = data.get('reason', 'invalid camera correspondence')
             self.record_sighting(data)
-            if data.get('calibrated') is not True or data.get('valid') is not True:
+            estimated = data.get('projection_source') == 'mount_estimate'
+            if estimated:
+                self.camera_valid = False
+                if (data.get('detector_backend') != 'ride_on_onnx' or data.get('detector_ran') is not True
+                        or not data.get('assist_groups') or data.get('scan_frame') != 'laser_frame'):
+                    return
+            elif data.get('calibrated') is not True or data.get('valid') is not True:
                 self.camera_valid = False
                 return
             image_stamp, scan_stamp = data['image_stamp_ns'], data['scan_stamp_ns']
@@ -73,16 +116,18 @@ class CameraAssociationEvidence:
             if key == self.last_association_key:
                 return
             # Store in odom so old landmarks follow the latest map->odom correction.
-            groups = data['objects']
+            groups = data['assist_groups' if estimated else 'objects']
             if not isinstance(groups, list) or len(groups) > 64:
                 raise ValueError('invalid association object list')
             labels = self.get_parameter('camera_object_labels').value
             minimum = self.get_parameter('camera_min_confidence').value
+            if estimated:
+                minimum = max(.65, minimum)
             selected = []
             for group in groups:
                 if not isinstance(group, dict):
                     raise ValueError('invalid association object')
-                if group.get('label') not in labels:
+                if group.get('label') not in labels or (estimated and group.get('label') != 'ride_on_car'):
                     continue
                 if minimum > 0:
                     confidence = group.get('confidence')
@@ -97,18 +142,25 @@ class CameraAssociationEvidence:
             received = time.monotonic()
             lifetime = self.get_parameter('camera_evidence_lifetime_s').value
             evidence = [entry for entry in self.camera_evidence if received-entry[0] <= lifetime]
+            transformed = []
             for group in groups:
                 points = np.asarray(group['scan_xy'], dtype=float)
                 if (points.ndim != 2 or points.shape[1] != 2 or not 3 <= len(points) <= 10000
                         or not np.isfinite(points).all()):
                     raise ValueError('invalid measured scan XY group')
                 points = transform_points(points, tf)
+                if estimated:
+                    transformed.append(points)
+                    continue
                 # Coalesce repeat frames instead of evicting the first structure
                 # merely because the second one produces many image frames.
                 center = np.mean(points, axis=0)
                 evidence = [entry for entry in evidence
                             if np.linalg.norm(np.mean(entry[1], axis=0)-center) > .15]
                 evidence.append((received, points))
+            if estimated:
+                self.accumulate_projection(key, received, transformed)
+                return
             self.camera_evidence = evidence[-64:]
             self.last_association_key = key
             self.camera_wall = received

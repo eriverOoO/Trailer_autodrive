@@ -17,17 +17,19 @@ from visualization_msgs.msg import Marker, MarkerArray
 from geometry_msgs.msg import Point
 from real_vehicle_bridge.geometry import VehicleGeometry
 
-from .camera_association import CameraAssociationEvidence
+from .bay_scan_match import BayScanMatcher
+from .camera_association import CameraAssociationEvidence, transform_points
 from .bootstrap import load
 from .two_structure_gap import (PairConfig, PairObservation, camera_confirms_pair,
-                                observe_two_structure_gap, recover_bay_rectangle, same_bay)
+                                observed_interior, observe_two_structure_gap, pair_still_observed,
+                                recover_bay_rectangle, same_bay)
 load()
-from .field_tracking import FieldController, refine_field_path
+from .field_tracking import FieldController, refine_field_path, preview_field_path, stopping_sweep
 from observed_stop import clear_pass_distance
 from tractor_parallel_parking_auto import MAP_FRAME_REASON, AutoParking
 from tractor_parking_clearance import PLANNER_HARD_CLEARANCE_M
 from tractor_parking_perception import planning_grid
-from tractor_trailer_model import step, wrap
+from tractor_trailer_model import wrap
 
 
 def block_behind_bay(data, resolution, origin, target, margin=0.0):
@@ -93,11 +95,19 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
             'field_auto', False, ParameterDescriptor(read_only=True)).value
         if self.field_auto:
             vehicle = VehicleGeometry(self.get_parameter('world_file').value).values
+            self.field_scales = tuple(math.radians(self.declare_parameter(
+                side+'_steering_full_scale_deg', 0., ParameterDescriptor(read_only=True)).value)
+                for side in ('left', 'right'))
+            if not all(0. < scale < math.pi/2 for scale in self.field_scales):
+                raise ValueError('field preview needs both steering full scales from controller.yaml')
             self.field_speed = vehicle['reverse_velocity']
             self.field_steering_rate = vehicle['steering_rate_limit']
         self.field_last_steering = 0.
         self.field_bay = None
+        self.field_scans = deque(maxlen=6)
+        self.bay_scan_matcher = self.bay_scan_result = None
         self.field_inset = None
+        self.field_recheck_started = None
         self.field_observation = None
         self.field_sweep = None
         self.field_hold_since = None
@@ -233,6 +243,7 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
                 self.observation_hits = 0
             if {'camera_object_labels', 'camera_min_confidence'} & overrides.keys():
                 self.camera_evidence = []
+                self.reset_projection_aid()
                 self.camera_valid = False
                 self.last_association_key = None
             return SetParametersResult(successful=True)
@@ -291,15 +302,10 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
             self.field_hold_since = None
         if getattr(self, 'field_auto', False) and velocity and self.stage == 'EXECUTE':
             grid = self.grid(False)
-            applied = self.field_last_steering
             toward = self.field_steering_rate*.1
-            state = self.current
-            sweep = [state]
-            for _ in range(4):
-                applied = float(np.clip(steering, applied-toward, applied+toward))
-                speed = math.copysign(self.field_speed, velocity)
-                state = step(state, speed, applied, .1, self.geometry)
-                sweep.append(state)
+            sweep = stopping_sweep(self.current, math.copysign(self.field_speed, velocity),
+                                   steering, self.field_last_steering, self.field_steering_rate,
+                                   self.geometry)
             if not grid.path_free(sweep, self.footprints):
                 super().send(0., 0.)
                 self.transition('EMERGENCY_STOP', 'parking execution clearance lost in stopping envelope')
@@ -312,9 +318,28 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
     def execution_path(self, path):
         if not self.field_auto:
             return super().execution_path(path)
+        # The worker already refined and validated this exact path. Never smooth it twice.
+        if getattr(self, 'plan_context', {}).get('previewed_path') is path:
+            return path
+        return self.refined_candidate(path, self.goal)
+
+    def preview_candidate(self, path, goal, grid):
+        from tractor_trailer_hybrid_astar import PLANNING_ARTICULATION_LIMIT_DEG
+        tracked = self.refined_candidate(path, goal)
+        valid, distances = grid.validate_path(tracked.states, self.footprints,
+                                              math.radians(PLANNING_ARTICULATION_LIMIT_DEG))
+        if not valid:
+            raise RuntimeError('refined reference fails clearance or hinge check')
+        minimum, final = preview_field_path(
+            tracked, self.geometry, self.field_speed, self.field_steering_rate,
+            self.field_last_steering, self.field_scales, grid, self.footprints, goal,
+            self.target, math.radians(self.get_parameter('completion_hinge_deg').value))
+        return tracked, min(minimum, float(distances.min())), final
+
+    def refined_candidate(self, path, goal):
         tracked = refine_field_path(path, self.geometry, self.field_speed,
                                     self.field_steering_rate, self.field_last_steering)
-        error = tracked.states[-1]-self.goal
+        error = tracked.states[-1]-goal
         if (not self.target.contains(self.footprints.world(tracked.states[-1]))
                 or np.linalg.norm(error[:2]) >= .10
                 or np.max(np.abs(wrap(error[2:]))) >= math.radians(5.)):
@@ -329,6 +354,7 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
 
     def detect_gap(self, road_pose, length, width):
         from .nodes import grid_from_message
+        self.field_observation = None
         message = self.detection_msg
         if message is None or message.header.frame_id != 'local_map':
             observation = PairObservation(reason='waiting for measured local_map detection grid')
@@ -360,10 +386,14 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
             sightings = self.sightings_in_map(message.header.frame_id)
         except (ValueError, TransformException):
             sightings = []
+        try:
+            projected = self.projected_in_map(message.header.frame_id)
+        except (ValueError, TransformException):
+            projected = []
         grid = grid_from_message(message)
         observation = observe_two_structure_gap(
             grid, road_pose, config,
-            camera_evidence=evidence, camera_sightings=sightings,
+            camera_evidence=evidence, camera_sightings=sightings, projected_groups=projected,
             camera_aid_tie_break=not (self.field_auto and self.field_bay is not None),
             require_camera=self.get_parameter('require_camera').value,
             minimum_goal_width=minimum_goal_width, minimum_plan_length=minimum_plan_length)
@@ -376,12 +406,30 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
             stamp = (message.header.stamp.sec, message.header.stamp.nanosec)
             observation = self.recover_field_bay(grid, observation, stamp, evidence,
                                                   minimum_plan_length, minimum_goal_width)
+            if observation.target is None and self.small_field_obstruction(grid):
+                observation.interior_recheck = True
+                observation.reason = 'confirmed bay interior briefly obstructed; rechecking'
+                observation.lidar_target = self.field_bay.target
             self.field_observation = observation
         if self.get_parameter('require_camera').value and not self.camera_ready():
             observation.target = None
             observation.reason = 'camera unavailable: '+self.camera_reason
         self.publish_observation(observation, message.header)
         return observation
+
+    def small_field_obstruction(self, grid):
+        """Keep confirmation history only when the locked endpoints still have support."""
+        reference = self.field_bay
+        if reference is None or self.observation_hits < 3:
+            return False
+        config = self.pair_config()
+        _, free, unknown, largest = observed_interior(
+            grid, reference.target, config.interior_margin_m, config.max_unknown_fraction,
+            config.max_speck_cells)
+        return (largest is not None and 0 < largest*grid.resolution**2 <= .03+1e-8
+                and unknown <= config.max_unknown_fraction
+                and 1.-free-unknown <= .02+1e-9
+                and pair_still_observed(grid, reference.components))
 
     def recover_field_bay(self, grid, observation, stamp, evidence, min_length, min_width):
         bay = recover_bay_rectangle(grid, self.field_bay, observation, min_length, min_width)
@@ -403,8 +451,46 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
         self.field_inset = ((stamp, bay), count)
         return replace(observation, target=bay if count == 2 else None, lidar_target=bay,
                        first_obstacle=True, gap_seen=True, second_obstacle=True,
-                       components=reference.components, camera_confirmed=camera,
+                       components=reference.components, camera_confirmed=camera, projected_pair=reference.projected_pair,
                        free_fraction=1., reason='confirmed road-side pair; checking clear inset bay')
+
+    def on_scan(self, message):
+        super().on_scan(message)
+        if self.field_auto:
+            self.field_scans.append(message)
+
+    def bay_scan_check(self):
+        if (not self.field_auto or not self.test_motion_enabled or self.field_bay is None
+                or self.detection_msg is None):
+            return None
+        components = self.field_bay.components
+        if len(components) != 2 or not all(len(points) for points in components):
+            return None
+        if self.bay_scan_matcher is None:
+            # Freeze the first confirmed geometry so later maps cannot absorb the drift being measured.
+            self.bay_scan_matcher = BayScanMatcher(components, self.detection_msg.info.resolution)
+        now = self.get_clock().now().nanoseconds
+        for scan in reversed(self.field_scans):
+            stamp = Time.from_msg(scan.header.stamp)
+            if not -.03 <= (now-stamp.nanoseconds)/1e9 <= .4:
+                continue
+            if self.bay_scan_result and self.bay_scan_result['scan_stamp_ns'] == stamp.nanoseconds:
+                return self.bay_scan_result
+            try:
+                sensor = self.association_buffer.lookup_transform('local_map', scan.header.frame_id,
+                                                                  stamp).transform
+                ranges = np.asarray(scan.ranges)
+                valid = np.isfinite(ranges) & (ranges >= scan.range_min) & (ranges <= scan.range_max)
+                angles = scan.angle_min+scan.angle_increment*np.flatnonzero(valid)
+                xy = ranges[valid, None]*np.column_stack((np.cos(angles), np.sin(angles)))
+                points = transform_points(xy, sensor)[:, :2]
+            except (TransformException, ValueError):
+                continue
+            origin = np.array([sensor.translation.x, sensor.translation.y])
+            result = self.bay_scan_matcher.check(points, origin)
+            self.bay_scan_result = dict(result, scan_stamp_ns=stamp.nanoseconds)
+            return self.bay_scan_result
+        return {'status': 'waiting_for_scan_tf'}
 
     def publish_observation(self, observation, header):
         target = observation.lidar_target
@@ -417,6 +503,8 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
             'lidar_pair_seen': target is not None,
             'camera_confirmed': observation.camera_confirmed,
             'camera_aid': observation.camera_aid,
+            'interior_rechecking': observation.interior_recheck,
+            'projected_pair': observation.projected_pair,
             'require_camera': self.get_parameter('require_camera').value,
             'lidar_only_motion': self.lidar_only_motion(),
             'camera_stream_ready': self.camera_ready(),
@@ -433,6 +521,7 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
             'bay_polygon': target.polygon().tolist() if target else None,
             'structure_points': [sample_points(c) for c in observation.components],
             'wall_points': [sample_points(w) for w in observation.walls][:6],
+            'bay_scan_check': self.bay_scan_check(),
         }, allow_nan=False)
         self.test_observation.publish(message)
         markers = [Marker(action=Marker.DELETEALL)]
@@ -467,6 +556,22 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
         self.test_markers.publish(MarkerArray(markers=markers))
 
     def stable_observation(self, target):
+        if self.field_auto:
+            now = time.monotonic()
+            observation = self.field_observation
+            if (target is None and self.observation_hits >= 3
+                    and observation is not None and observation.interior_recheck):
+                if self.field_recheck_started is None:
+                    self.field_recheck_started = now
+                if now-self.field_recheck_started <= 2.5:
+                    # Hold the history. The caller still receives no usable target.
+                    return False
+            if self.field_recheck_started is not None:
+                if now-self.field_recheck_started > 2.5:
+                    self.observation_window = []
+                    self.observation_hits = 0
+                    self.legacy_observation_stamps = []
+                self.field_recheck_started = None
         if target is None:
             self.observation_window = []
             self.observation_hits = 0
@@ -675,7 +780,10 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
             if self.field_auto:
                 self.est.initial_pose = self.current[:3].copy()
                 self.map_frame = None
+                self.reset_projection_aid()
                 self.field_bay = self.field_inset = self.field_observation = None
+                self.field_recheck_started = None
+                self.bay_scan_matcher = self.bay_scan_result = None
                 self.observation_window = []
                 self.observation_hits = 0
                 self.observation_stamp = None
@@ -685,7 +793,7 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
             self.transition('WAIT_FOR_LOCALIZATION', 'explicit automatic search command')
             response.success = True
             response.message = ('Automatic forward search -> bay confirmation -> existing B parking'
-                                + (' (LiDAR-only test stage; camera reported only)' if self.lidar_only_motion() else ''))
+                                + (' (LiDAR-only operation allowed, camera aid optional)' if self.lidar_only_motion() else ''))
         return response
 
     def start_parking(self, request, response):
@@ -743,6 +851,8 @@ class TwoStructureParkingTest(CameraAssociationEvidence, AutoParking):
             if self.field_auto and self.stage == 'EMERGENCY_STOP' and self.failure == MAP_FRAME_REASON:
                 # The base stopped for a map->odom step; a bay held in map is no longer valid.
                 self.field_bay = self.field_inset = self.field_observation = None
+                self.field_recheck_started = None
+                self.bay_scan_matcher = self.bay_scan_result = None
             if self.field_auto and self.state_lost_since is not None and self.stage not in (
                     'FAILED', 'EMERGENCY_STOP', 'PARKED'):
                 self.transition('EMERGENCY_STOP', 'live vehicle state lost; restart the test')

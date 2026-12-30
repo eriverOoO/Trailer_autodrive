@@ -30,6 +30,10 @@ def launch_nodes(context, parking_executable='auto_parking', parking_parameters=
     # The planner may not ask for more steering than the actuator reaches on either side
     # (step 7 wheel angles in controller.yaml); the adapter then reproduces the planned angle.
     ctl={**controller,**{k:v for p in controller_parameters if isinstance(p,dict) for k,v in p.items()}}
+    if local_slam_only and parking_executable=='two_structure_parking_test':
+        parking_parameters=[*parking_parameters, {
+            side+'_steering_full_scale_deg': float(ctl[side+'_steering_full_scale_deg'])
+            for side in ('left','right')}]
     reach=[math.radians(v) for v in (ctl.get('left_steering_full_scale_deg'),ctl.get('right_steering_full_scale_deg')) if v]
     if reach and g['maximum_steering_angle']>min(reach):
         g=dict(g,maximum_steering_angle=min(reach));geometry=str(output/'actuator_limited_vehicle_geometry.yaml');Path(geometry).write_text(yaml.safe_dump(g))

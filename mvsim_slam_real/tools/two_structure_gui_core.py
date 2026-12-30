@@ -157,6 +157,7 @@ DEFAULT_SETTINGS = {
 }
 
 ORIGINAL_DETECTOR = '기존 모델'
+PREVIEW_DETECTOR = '색상·윤곽 진단 (모터 꺼짐)'
 WHEELS_DETECTOR = '바퀴 장착 보강 모델'
 
 
@@ -207,6 +208,11 @@ def launch_arguments(settings):
             raise ValueError('detector_confidence must be between zero and one')
         args['detector_confidence'] = str(confidence)
         model = str(settings.get('detector_model', '')).strip()
+        if model == PREVIEW_DETECTOR:
+            if settings.get('enable_actuation'):
+                raise ValueError('색상·윤곽 진단은 실차 출력을 꺼야 합니다.')
+            args['detector_backend'] = 'heuristic'
+            model = ''
         if model == WHEELS_DETECTOR:
             workspace = Path(settings.get('workspace') or Path(__file__).resolve().parents[1])
             model = str(workspace.expanduser().resolve().parent/'artifacts/ride_on_detector/ride_on_yolo11n_wheels.onnx')
@@ -294,6 +300,8 @@ EXPLANATIONS = [
     (r'gap revalidation timed out', '정지 후 30초 안에 공간을 다시 확인하지 못했습니다',
      '정지 위치에서 공간이 가려지거나 카메라 시야를 벗어났는지 확인하세요.'),
     (r'forward stop sweep blocked or unobserved', '전진 정지 구간에 장애물이나 미관측 공간이 있습니다', ''),
+    (r'confirmed bay interior briefly obstructed', '확정한 칸 안에 작은 점군 감지 · 재확인 중',
+     '최신 지도에서 다시 비면 기존 칸의 확인을 이어갑니다.'),
     (r'confirmed bay lost; vehicle held for revalidation', '확정했던 주차 칸을 다시 확인하지 못했습니다', ''),
     (r'live (SLAM/map/scan/IMU stream|vehicle state) lost', 'LiDAR·SLAM 또는 IMU 위치 정보가 끊겨 정지했습니다', ''),
     (r'rig did not settle with fresh localization', '최신 위치 정보에서 정지를 확인하지 못했습니다',
@@ -456,9 +464,11 @@ def camera_status(association=None, image_age=None, association_age=None, fps=0.
     if association.get('projection_source') == 'mount_estimate':
         if type(association.get('scan_stamp_ns')) is int:
             count = association.get('preview_match_count', 0)
-            result['association'] = f'좌측 장착 추정 · 대응 {count}개 · 투영 확인용'
+            groups = association.get('assist_groups')
+            detail = f'보조 후보 {len(groups)}개' if isinstance(groups, list) and groups else '투영 확인용'
+            result['association'] = f'좌측 장착 추정 · 대응 {count}개 · {detail}'
         else:
-            result['association'] = '좌측 장착 추정 · 투영 대기'
+            result['association'] = '좌측 장착 추정 · '+str(association.get('reason') or '투영 대기')
     elif association.get('calibrated') is not True:
         result['association'] = '보정 없음 · 라이다 대응 전'
     elif association.get('valid') is not True:
@@ -470,6 +480,11 @@ def camera_status(association=None, image_age=None, association_age=None, fps=0.
         scan_stamp = association.get('scan_stamp_ns')
         if type(stamp) is int and type(scan_stamp) is int:
             result['association'] += f' · 시각차 {abs(stamp-scan_stamp)/1e6:.0f} ms'
+    projected, matched = association.get('projected_points'), association.get('matched_points')
+    if type(projected) is int and type(matched) is int and 0 <= matched <= projected:
+        result['association'] += f' · 초록 {matched}점 / 전체 {projected}점'
+        if not projected:
+            result['association'] += ' · 시야와 장착값 확인'
     return result
 
 

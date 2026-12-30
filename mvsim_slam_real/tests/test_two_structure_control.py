@@ -15,6 +15,7 @@ pytest.importorskip('rclpy')
 import rclpy
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import OccupancyGrid
+from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
@@ -40,6 +41,65 @@ def node(tmp_path, monkeypatch):
         instance.planner_pool.shutdown(wait=True, cancel_futures=True)
         instance.destroy_node()
         rclpy.shutdown()
+
+
+def test_bay_scan_match_needs_geometry_along_and_across_the_road():
+    from real_parking.bay_scan_match import BayScanMatcher
+
+    along = np.column_stack((np.arange(0., 1., .05), np.ones(20)))
+    end = np.column_stack((np.ones(9), np.arange(1.05, 1.5, .05)))
+    car = np.concatenate((along, end))
+    pair = [car, car+[5., 0.]]
+    matcher = BayScanMatcher(pair, .05)
+    origin = np.array([3., 0.])
+    translation, angle = np.array([.04, -.02]), math.radians(1.)
+    rotation = np.array([[math.cos(angle), -math.sin(angle)],
+                         [math.sin(angle), math.cos(angle)]])
+
+    def observed(points):
+        return (points-origin-translation) @ rotation+origin
+
+    estimate = matcher.check(observed(np.concatenate(pair)), origin)
+    assert estimate['status'] == 'matched'
+    assert estimate['correction_xy_m'] == pytest.approx(translation, abs=.012)
+    assert estimate['correction_yaw_rad'] == pytest.approx(angle, abs=.005)
+    assert matcher.check(observed(car), origin)['status'] == 'pair_not_visible'
+
+    x, y = np.meshgrid(np.linspace(0., 1., 21), np.linspace(1., 1.5, 11))
+    filled = np.column_stack((x.ravel(), y.ravel()))
+    filled_pair = BayScanMatcher([filled, filled+[5., 0.]], .05)
+    assert filled_pair.check(observed(np.concatenate(pair)), origin)['status'] == 'matched'
+
+    flat_pair = [along, along+[5., 0.]]
+    flat = BayScanMatcher(flat_pair, .05).check(observed(np.concatenate(flat_pair)), origin)
+    assert min(flat['returns']) >= 4
+    assert flat['status'] == 'pose_underconstrained'
+    assert 'correction_xy_m' not in flat
+
+
+def test_field_observation_checks_live_scan_without_updating_the_pose(node):
+    node.field_auto = node.test_motion_enabled = True
+    stamp = node.get_clock().now().to_msg()
+    node.current = np.array([0., 0., 0., 0.])
+    node.detection_msg = OccupancyGrid()
+    node.detection_msg.info.resolution = .05
+    car = np.column_stack((np.arange(0., 1., .05), np.ones(20)))
+    node.field_bay = PairObservation(components=(car, car+[5., 0.]))
+    transform = TransformStamped()
+    transform.header.frame_id, transform.child_frame_id = 'local_map', 'laser_frame'
+    transform.transform.rotation.w = 1.
+    node.association_buffer.set_transform_static(transform, 'test')
+    scan = LaserScan()
+    scan.header.frame_id, scan.header.stamp = 'laser_frame', stamp
+    scan.angle_increment, scan.range_min, scan.range_max = .01, .1, 12.
+    scan.ranges = [3.]
+    node.on_scan(scan)
+    node.test_observation = Mock()
+    node.publish_observation(node.field_bay, node.detection_msg.header)
+    packet = json.loads(node.test_observation.publish.call_args.args[0].data)
+    assert packet['bay_scan_check']['status'] == 'pair_not_visible'
+    assert packet['bay_scan_check']['scan_stamp_ns'] == stamp.sec*10**9+stamp.nanosec
+    np.testing.assert_array_equal(node.current, np.zeros(4))
 
 
 def test_idle_cannot_publish_nonzero_and_auto_search_needs_camera(node):
@@ -523,3 +583,141 @@ def test_recognition_error_does_not_clear_the_confirmed_target_or_failure(node):
     assert observation.target is None and 'detection unavailable' in observation.reason
     assert node.target is target and node.stage == 'FAILED'
     assert node.failure == 'parking path blocked by wall'
+
+
+@pytest.mark.planning
+@pytest.mark.parametrize('gap,face', [(3.7, 1.), (4.2, 1.), (4.2, 1.25)])
+def test_field_closed_loop_from_observed_stop(node, tmp_path, monkeypatch, gap, face):
+    """Synthetic fixed map, ideal pose feedback, real scheduler and discrete control."""
+    from types import SimpleNamespace
+    from real_parking.bootstrap import install_b
+    from real_parking.two_structure_gap import PairConfig, observe_two_structure_gap
+    from real_parking.two_structure_test import block_behind_bay
+    from real_parking import field_tracking
+    from real_vehicle_bridge.adapter import AdapterConfig, Conversion
+    from tractor_parking_articulation_safety import ArticulationSafety
+    from tractor_parking_perception import planning_grid
+    from tractor_trailer_model import step
+    from observed_stop import clear_pass_distance
+    import tractor_parallel_parking_auto as auto
+
+    install_b()
+    budget = tmp_path/'budget.json'
+    budget.write_text(json.dumps({'deadline_monotonic': time.monotonic()+900}))
+    monkeypatch.setenv('RESEARCH_BUDGET_FILE', str(budget))
+    node.cmd = Mock()  # intercept every request, including stop
+    node.publish_status = node.visualize = node.publish_paths = Mock()
+    node.streams_ready = node.camera_ready = lambda: True
+    node.field_auto = node.test_motion_enabled = node.auto = True
+    node.pose_freshness_stop_enabled = True
+    node.field_speed = .1
+    node.field_scales = np.radians([14.2, 12.2])
+    rate = node.field_steering_rate = math.radians(20)
+    g = node.geometry = replace(node.geometry, max_steer=min(node.field_scales), steer_rate=rate)
+    node.articulation_safety = ArticulationSafety(g)
+    vehicle = VehicleGeometry(node.get_parameter('world_file').value)
+    fp = node.footprints = Footprints(*vehicle.polygons(), g)
+    y, x = (np.indices((200, 440))+.5)*.05-4.
+    data = np.zeros(x.shape, dtype=np.int16)
+    for a in (2., 2.99+gap):
+        data[(x >= a) & (x < a+.99) & (y >= face) & (y < face+.55)] = 100
+    origin = np.array([-4., -4., 0.])
+    raw = planning_grid(data, .05, origin, simulation_clearance=True)
+    node.road_pose = np.zeros(3)
+    obs = observe_two_structure_gap(raw, node.road_pose, PairConfig(), require_camera=False)
+    node.target = obs.target
+    assert node.target is not None
+    grid = planning_grid(block_behind_bay(data, .05, origin, node.target), .05, origin,
+                         simulation_clearance=True)
+    grid.map_stamp_ns = grid.map_sequence = 1
+    node.grid = lambda fill=False: grid
+    state = np.zeros(4)
+    state[0] = math.ceil(100*clear_pass_distance(raw, state, 0., fp, obs.components))/100
+    node.current = node.staging_reference = state.copy()
+    node.est.update = lambda calibrate=False: state.copy()
+    node.set_parameters([rclpy.parameter.Parameter(k, value=v) for k, v in
+                         [('execute_parking', True), ('beam_gap_filling', False), ('planner_timeout', 90.)]])
+    node.goal = node.select_goal()
+    node.stage = 'PLAN'
+    node.launch_plan()
+    node.future.result(timeout=600)
+    clock = SimpleNamespace(monotonic=lambda: now)
+    monkeypatch.setattr(auto, 'time', clock)
+    monkeypatch.setattr(field_tracking, 'time', clock)
+    adapter = Conversion(AdapterConfig(g.wheelbase, g.max_steer, rate, .1, .1,
+                         left_steering_full_scale=node.field_scales[0],
+                         right_steering_full_scale=node.field_scales[1]))
+    minimum = math.inf
+    for tick in range(1800):
+        now = 100.+tick*.1
+        node.map_wall = node.scan_wall = node.local_status_wall = now
+        node.est.pose_stamp = node.get_clock().now().nanoseconds*1e-9
+        grid.map_sequence += 1
+        grid.map_stamp_ns += 100000000
+        node.tick_checked()
+        if node.stage in ('FAILED', 'EMERGENCY_STOP', 'PARKED', 'REPLAN'):
+            break
+        for _ in range(2):
+            level, _, _ = adapter.convert(node.v, node.v/g.wheelbase*math.tan(node.delta), .05)
+            angle = -level*node.field_scales[int(level >= 0)]/7
+            state = step(state, node.v, angle, .05, g)
+            ok, margin = grid.validate_path([state], fp)
+            assert ok
+            minimum = min(minimum, float(margin.min()))
+    assert node.stage == 'PARKED', node.failure
+    assert node.v == 0. and node.path is node.plan_context['previewed_path']
+    print(gap, face, node.stage, minimum, state, node.goal, node.path.gear_changes)
+    ranking = json.loads((tmp_path/'steering_priority_candidates.jsonl').read_text().splitlines()[-1])
+    best = min(ranking['available'], key=lambda item: item['rank'])
+    assert ranking['chosen'] == best['index']
+    assert minimum >= -best['rank'][0]-1e-8
+
+
+def test_field_preview_rejects_obstruction_beyond_first_control_tick(node):
+    from real_parking.field_tracking import preview_field_path
+    from tractor_trailer_hybrid_astar import Path as RigPath
+
+    path = RigPath(np.array([[0., 0., 0., 0.], [.3, 0., 0., 0.]]),
+                   np.ones(2, dtype=int), np.zeros(2))
+    grid = Mock()
+    # First 1 cm of motion is clear, held-command sweep out to 4 cm is blocked.
+    grid.validate_path.side_effect = lambda states, fp: (
+        max(s[0] for s in states) < .03, np.array([.2]))
+    with pytest.raises(RuntimeError, match='predicted clearance'):
+        preview_field_path(path, node.geometry, .1, math.radians(20), 0.,
+                           np.radians([14.2, 12.2]), grid, Mock(), path.states[-1],
+                           Mock(), math.radians(6.25))
+    grid.validate_path.assert_called_once()
+
+
+@pytest.mark.parametrize('cells,elapsed,expected_hits', [(6, .5, 3), (6, 3., 1), (30, .5, 1)])
+def test_field_bay_rechecks_small_obstacle_before_releasing_confirmation(
+        node, monkeypatch, cells, elapsed, expected_hits):
+    from types import SimpleNamespace
+    import real_parking.two_structure_test as controller
+    from tractor_parking_perception import planning_grid
+
+    now = 10.
+    monkeypatch.setattr(controller, 'time', SimpleNamespace(monotonic=lambda: now))
+    node.field_auto = True
+    node.detection_msg = OccupancyGrid()
+    data = np.zeros((160, 240), dtype=np.int8)
+    data[120:148, 70:103] = data[120:148, 177:210] = 100
+    cluster = lambda x0, x1: np.array([[x, 1.15] for x in np.arange(x0, x1, .05)])
+    bay = Target(np.array([2., 1.5]), 0., 3.7, 1.10)
+    node.field_bay = PairObservation(target=bay, components=(cluster(-1.45, .1), cluster(3.9, 5.45)))
+    node.observation_window = [bay]*3
+    node.observation_hits = 3
+    data[128:130, 139:139+cells//2] = 100
+    grid = planning_grid(data, .05, [-5., -5., 0.], simulation_clearance=True)
+    node.field_observation = PairObservation(interior_recheck=node.small_field_obstruction(grid))
+    assert node.field_observation.interior_recheck == (cells == 6)
+    assert not node.stable_observation(None)
+    assert node.observation_hits == (3 if cells == 6 else 0)
+
+    # A new clear observation can use the retained history only inside the hold window.
+    now += elapsed
+    node.detection_msg.header.stamp.sec = 11
+    node.field_observation = PairObservation(target=bay)
+    assert node.stable_observation(bay) == (expected_hits == 3)
+    assert node.observation_hits == expected_hits

@@ -35,11 +35,26 @@ def install(cls):
       if job['status']!='FOUND':continue
       metrics=auto.path_metrics(raw_grid,job['path'].states,self.footprints)
       if not metrics['valid']:job['status']='REJECTED';continue
-      job['priority_key']=ranker.priority_rank(job['path']);valid.append(job)
+      job['priority_key']=ranker.priority_rank(job['path'])
+      if getattr(self,'field_auto',False):
+       try:
+        tracked,margin,final=self.preview_candidate(job['path'],np.asarray(job['item']['goal']),raw_grid)
+       except RuntimeError as exc:
+        job['status']='REJECTED'
+        reason=f"field preview {job['item']['index']}: {exc}"
+        context['failures'].append(reason)
+        self.get_logger().info(reason)
+        events.append(dict(index=job['item']['index'],status='REJECTED',reason=reason))
+        continue
+       job['tracked']=tracked
+       job['priority_key']=(-min(margin,auto.PLANNER_PREFERRED_CLEARANCE_M),*job['priority_key'])
+       events.append(dict(index=job['item']['index'],status='PREVIEW_OK',
+                          minimum_m=margin,final=final.tolist()))
+      valid.append(job)
      winner=min(valid,key=lambda j:j['priority_key']) if valid else None
      with (out/'steering_priority_candidates.jsonl').open('a') as f:
       f.write(json.dumps({'elapsed_s':time.monotonic()-beg,'hard_RAW_filtered':True,'available':[{'index':j['item']['index'],'goal':j['item']['goal'],'rank':j['priority_key'],'expanded':j['expanded']} for j in valid],'chosen':winner['item']['index'] if winner else None})+'\n')
-     if winner is None and any(j['status'] not in ['FAILED','REJECTED'] for j in jobs):continue
+     if winner is None and any(j['status'] not in ['FAILED','REJECTED','SELECTED'] for j in jobs):continue
     with (out/'candidate_scheduler.jsonl').open('a') as f:
      f.write(json.dumps({'event':'schedule_end','monotonic_s':time.monotonic(),'elapsed_s':time.monotonic()-beg,'events':events,'winner':winner['item'] if winner else None})+'\n')
     if winner is None:raise RuntimeError('candidate search exhausted with preserved resumable search states')
@@ -49,7 +64,10 @@ def install(cls):
     raw=auto.path_metrics(self.grid(False),path.states,self.footprints)
     if not raw['valid']:
      winner['status']='REJECTED';context['failures'].append(f'goal shift={shift:.2f}, lateral={lateral:.2f}: latest RAW candidate precheck rejected');continue
-    # A later original READY rejection also resumes the retained other jobs.
+    if 'tracked' in winner:
+     # Consume once so a later READY rejection cannot retry the same candidate.
+     winner['status']='SELECTED'
+     path=context['previewed_path']=winner['tracked']
     return path,grid,grid is context['filled'],candidate,shift,lateral
   self.future=self.planner_pool.submit(work)
  cls.submit_plan_candidates=submit

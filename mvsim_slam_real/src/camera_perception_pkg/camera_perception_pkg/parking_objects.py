@@ -1,6 +1,7 @@
 """Classical image candidates and calibrated 2D LiDAR projection."""
 
 from dataclasses import dataclass
+from itertools import product
 
 import cv2
 import numpy as np
@@ -103,6 +104,43 @@ class ScanProjection:
                 or not np.isclose(np.linalg.det(self.rotation), 1.0, atol=1e-4)):
             raise ValueError('Invalid camera matrix or lidar-to-camera rotation')
 
+        self.mount_samples = []
+        if not self.measured and data.get('assist_pair_selection') is True:
+            # Sample installation uncertainty, keeping the original beam IDs.
+            for dh, dp, dy in product((-.025, .025), (-2., 2.), (-2., 2.)):
+                trial = dict(mount, height_below_lidar_m=max(0., mount['height_below_lidar_m']+dh),
+                             pitch_deg=mount.get('pitch_deg', 0.)+dp,
+                             yaw_deg=mount.get('yaw_deg', 90.)+dy)
+                self.mount_samples.append(ScanProjection(dict(
+                    data, left_mount_estimate=trial, assist_pair_selection=False)))
+
+    def assist_groups(self, candidates, pixels, xy, indices):
+        """Keep only continuous beams selected for the same car across the sampled mounts."""
+        if not self.mount_samples or not len(xy):
+            return []
+        samples = [(pixels, np.arange(len(xy)))]
+        samples.extend(model.project_xy(xy) for model in self.mount_samples)
+        groups = []
+        for car in candidates:
+            if car.label != 'ride_on_car' or car.confidence is None or car.confidence < .65:
+                continue
+            common = np.ones(len(xy), dtype=bool)
+            for projected, rows in samples:
+                _, chosen = associate_candidates([car], projected, xy[rows],
+                                                  beam_indices=indices[rows], return_rows=True)
+                if not chosen:
+                    common[:] = False
+                    break
+                keep = np.zeros(len(xy), dtype=bool)
+                keep[rows[chosen[0]]] = True
+                common &= keep
+                if common.sum() < 3:
+                    break
+            if common.sum() >= 3:
+                groups.extend(associate_candidates([car], pixels[common], xy[common],
+                                                   beam_indices=indices[common]))
+        return groups
+
     def projected_returns(self, scan, return_indices=False):
         """Keep each image pixel paired with its measured scan-frame XY point."""
         ranges = np.asarray(scan.ranges, dtype=np.float64)
@@ -110,23 +148,27 @@ class ScanProjection:
         indices = np.flatnonzero(valid)
         angles = scan.angle_min + indices * scan.angle_increment
         ranges = ranges[valid]
-        points = np.column_stack((ranges * np.cos(angles), ranges * np.sin(angles),
-                                  np.zeros_like(ranges)))
-        scan_xy = points[:, :2].copy()
+        xy = np.column_stack((ranges * np.cos(angles), ranges * np.sin(angles)))
+        pixels, selected = self.project_xy(xy)
+        result = (pixels, xy[selected])
+        return (*result, indices[selected]) if return_indices else result
+
+    def project_xy(self, xy):
+        """Return visible pixels and corresponding row indices in finite scan-frame XY."""
+        points = np.column_stack((xy, np.zeros(len(xy))))
         points = points @ self.rotation.T + self.translation
         front = points[:, 2] > 0.0
-        points, scan_xy, indices = points[front], scan_xy[front], indices[front]
+        indices = np.flatnonzero(front)
+        points = points[front]
         if not points.size:
-            result = (np.empty((0, 2), dtype=np.int32), np.empty((0, 2)))
-            return (*result, np.empty(0, dtype=np.int64)) if return_indices else result
+            return np.empty((0, 2), dtype=np.int32), indices
         zero = np.zeros(3)
         pixels, _ = cv2.projectPoints(points, zero, zero, self.matrix, self.distortion)
         pixels = np.rint(pixels.reshape(-1, 2))
         width, height = self.image_size
         inside = np.isfinite(pixels).all(axis=1) & (pixels >= 0).all(axis=1)
         inside &= (pixels[:, 0] < width) & (pixels[:, 1] < height)
-        result = (pixels[inside].astype(np.int32), scan_xy[inside])
-        return (*result, indices[inside]) if return_indices else result
+        return pixels[inside].astype(np.int32), indices[inside]
 
     def pixels(self, scan):
         """Return image pixels for the existing overlay interface."""
@@ -134,13 +176,13 @@ class ScanProjection:
 
 
 def associate_candidates(candidates, pixels, scan_xy, min_returns=3, cluster_distance=.20,
-                         beam_indices=None):
+                         beam_indices=None, *, return_rows=False):
     """Select a contiguous foreground return cluster inside each contour.
 
     This is a geometric association hypothesis, not semantic ground truth.
     Keeping metric returns allows downstream map geometry to recheck it.
     """
-    associations = []
+    associations, rows = [], []
     for candidate in candidates:
         keep = np.array([cv2.pointPolygonTest(candidate.contour, (float(u), float(v)), False)
                          >= 0 for u, v in pixels], dtype=bool)
@@ -151,17 +193,19 @@ def associate_candidates(candidates, pixels, scan_xy, min_returns=3, cluster_dis
         if beam_indices is not None:
             separated |= np.diff(np.asarray(beam_indices)[keep]) != 1
         splits = np.flatnonzero(separated) + 1
-        clusters = [group for group in np.split(points, splits) if len(group) >= min_returns]
+        clusters = [group for group in np.split(np.flatnonzero(keep), splits) if len(group) >= min_returns]
         if clusters:
-            foreground = min(clusters, key=lambda group: float(np.median(np.linalg.norm(group, axis=1))))
+            selected = min(clusters, key=lambda group: float(np.median(np.linalg.norm(scan_xy[group], axis=1))))
+            rows.append(selected)
+            foreground = scan_xy[selected]
             item = {'label': candidate.label, 'scan_xy': foreground.tolist()}
             if candidate.confidence is not None:
                 item['confidence'] = float(candidate.confidence)
             associations.append(item)
-    return associations
+    return (associations, rows) if return_rows else associations
 
 
-def draw_diagnostic(image, candidates, pixels, status):
+def draw_diagnostic(image, candidates, pixels, status, selected_pixels=()):
     """Draw scan returns and count their overlap with each image contour."""
     if pixels is not None:
         for u, v in pixels:
@@ -180,5 +224,7 @@ def draw_diagnostic(image, candidates, pixels, status):
         color = (0, 140, 255) if candidate.label == 'cone' else (240, 240, 240)
         cv2.drawContours(image, [candidate.contour], 0, color, 2)
         cv2.putText(image, label, (x, max(35, y - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
+    for u, v in selected_pixels:
+        cv2.circle(image, (int(u), int(v)), 3, (0, 255, 0), -1)
     cv2.putText(image, status, (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (30, 230, 30), 1)
     return image

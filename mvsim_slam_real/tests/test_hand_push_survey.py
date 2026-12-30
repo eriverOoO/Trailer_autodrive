@@ -561,6 +561,9 @@ def test_one_differently_measured_map_does_not_drop_a_confirmed_bay(node):
     node.observe()
     assert node.observation.target is None and node.space_rechecking()
     assert node.reference_pair is reference and len(node.targets) == 3
+    node.observe()  # The same rejected map is still unusable.
+    assert node.observation.target is None and node.space_rechecking()
+    assert node.reference_pair is reference and len(node.targets) == 3
     node.map = measured_map(); node.map.header.stamp.sec = 5
     node.observe()
     assert node.observation.target is not None and not node.space_rechecking()

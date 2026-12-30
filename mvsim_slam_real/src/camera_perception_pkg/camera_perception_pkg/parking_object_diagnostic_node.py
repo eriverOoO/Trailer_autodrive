@@ -8,6 +8,7 @@ import signal
 import time
 
 import cv2
+import numpy as np
 from cv_bridge import CvBridge, CvBridgeError
 import rclpy
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
@@ -110,7 +111,7 @@ class ParkingObjectDiagnostic(Node):
         if scan.header.frame_id != calibration.scan_frame:
             return None, 'Calibration does not match scan frame'
         self.selected_scan = scan
-        return calibration.pixels(scan), f'Projected scan | stamp difference {delta / 1e6:.0f} ms'
+        return calibration.projected_returns(scan, return_indices=True), f'Projected scan | stamp difference {delta / 1e6:.0f} ms'
 
     def on_image(self, message):
         # A whole scan arrives after its first beam's header time. Briefly retain
@@ -147,6 +148,8 @@ class ParkingObjectDiagnostic(Node):
             self.get_logger().warning(f'Image conversion failed: {exc}', throttle_duration_sec=5)
             return
         candidates, pixels, scan, matched = [], None, None, []
+        assist = []
+        selected_pixels = ()
         detector_ran = False
         try:
             if not self.image_fresh(message):
@@ -156,11 +159,16 @@ class ParkingObjectDiagnostic(Node):
             if not self.image_fresh(message):
                 raise ValueError('Image became stale during inference')
             detector_ran = True
-            pixels, status = self.scan_pixels(message, image)
+            returns, status = self.scan_pixels(message, image)
             scan = self.selected_scan
             if scan is not None:
-                paired_pixels, scan_xy, indices = self.projection.projected_returns(scan, return_indices=True)
-                matched = associate_candidates(candidates, paired_pixels, scan_xy, beam_indices=indices)
+                pixels, scan_xy, indices = returns
+                matched, rows = associate_candidates(candidates, pixels, scan_xy, beam_indices=indices,
+                                                     return_rows=True)
+                if self.detector_backend == 'ride_on_onnx':
+                    assist = self.projection.assist_groups(candidates, pixels, scan_xy, indices)
+                if rows:
+                    selected_pixels = pixels[np.unique(np.concatenate(rows))]
         except (ValueError, RuntimeError) as exc:
             if not detector_ran:
                 candidates = []
@@ -175,6 +183,9 @@ class ParkingObjectDiagnostic(Node):
         association.data = json.dumps({
             'calibrated': measured, 'valid': measured and scan is not None,
             'projection_source': self.projection_source,
+            'projected_points': len(pixels) if pixels is not None else None,
+            'matched_points': len(selected_pixels) if scan is not None else None,
+            'assist_groups': assist if estimated and scan is not None else [],
             'preview_match_count': len(matched) if estimated else 0,
             'detector_backend': self.detector_backend,
             'image_stamp_ns': stamp_ns(message),
@@ -188,7 +199,7 @@ class ParkingObjectDiagnostic(Node):
             'objects': matched if measured else [], 'reason': status,
         }, allow_nan=False)
         self.associations.publish(association)
-        overlay = draw_diagnostic(image, candidates, pixels, status)
+        overlay = draw_diagnostic(image, candidates, pixels, status, selected_pixels)
         output = self.bridge.cv2_to_imgmsg(overlay, encoding='bgr8')
         output.header = message.header
         self.overlay.publish(output)

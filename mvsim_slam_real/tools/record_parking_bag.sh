@@ -8,7 +8,10 @@ mkdir -p "$here/../log"
 cd "$here/../log"
 exec ros2 bag record -o "bag_$(date +%Y%m%d_%H%M%S)" \
   --qos-profile-overrides-path "$here/parking_bag_qos.yaml" \
-  /scan /lidar_raw /map /tractor/localization/local_map /tractor/localization/status \
-  /parking/status /parking/detection_map /tractor/chassis_polygon /trailer/chassis_polygon \
-  /topic_control_signal /parking/request_cmd_vel /tractor/imu/data /trailer/imu/data \
+  /scan /lidar_raw /scan_matched_points2 /map /tractor/localization/local_map /tractor/localization/status \
+  /parking/state /parking/status /parking_vision/associations /parking/detection_map /parking_test/observation \
+  /tractor/chassis_polygon /trailer/chassis_polygon \
+  /topic_control_signal /parking/request_cmd_vel /parking/field_test/request_cmd_vel \
+  /parking/motion_preview /parking/adapter_status /parking/planned_tractor_path /parking/emergency_stop \
+  /tractor/imu/data /trailer/imu/data \
   /tf /tf_static "$@"

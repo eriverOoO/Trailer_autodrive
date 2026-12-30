@@ -251,7 +251,9 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
             stamps.clear()
         if target is not None:
             if key == self.map_key:
-                pass
+                # Re-reading a rejected map must not make its changed geometry actionable.
+                if stamps and not all(same_bay(target, old) for old in self.targets):
+                    obs.target = target = None
             elif all(same_bay(target, old) for old in self.targets):
                 stamps.clear()
                 self.targets = (self.targets+[target])[-3:]
@@ -351,6 +353,7 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
         self.map_key = key
         return replace(obs, target=inset if confirmed else None, lidar_target=inset,
                        components=reference.components, free_fraction=1., camera_confirmed=camera,
+                       projected_pair=reference.projected_pair,
                        gap_seen=True, first_obstacle=True, second_obstacle=True,
                        rear_wall=reference.rear_wall, rear_depth_m=reference.rear_depth_m,
                        reason=label+(' 확인' if confirmed else ' 재확인 중'))
@@ -375,7 +378,10 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
         mfo = self.mfo_at(m.header.stamp)   # the frame this map was rendered in
         self.road = compose(mfo, self.road_odom)
         grid = grid_from_message(m)
+        projected = ([move_points(p[:, :2], mfo) for p in self.projected_in_odom()]
+                     if self.use_camera else [])
         obs = observe_two_structure_gap(grid, self.road, self.config,
+            projected_groups=projected, camera_aid_tie_break=self.reference_pair is None,
             require_camera=self.require_camera, camera_evidence=evidence,
             minimum_goal_width=float(self.footprints.size[1])+.36,
             minimum_plan_length=self.minimum_plan_length)
@@ -396,7 +402,7 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
         self.emit('observation', dict(stamp_ns=self.get_clock().now().nanoseconds,
             map_stamp_ns=key, frame_id=m.header.frame_id, mode='manual', survey_only=True,
             valid=obs.target is not None, lidar_pair_seen=target is not None, narrow=obs.narrow,
-            camera_confirmed=obs.camera_confirmed, require_camera=self.require_camera,
+            projected_pair=obs.projected_pair, camera_confirmed=obs.camera_confirmed, require_camera=self.require_camera,
             use_camera=self.use_camera, lidar_only_motion=False,
             interior_rechecking=self.space_rechecking(),
             inset_bay=bool(self.inset_observations and self.reference_pair is not None and target is not None
@@ -600,6 +606,7 @@ class HandPushSurvey(CameraAssociationEvidence, Node):
             ready, reason = False, str(exc)
             self.invalidate_plan()
             if isinstance(exc, OdomJump):
+                self.reset_projection_aid()
                 self.targets.clear(); self.inset_observations.clear(); self.interior_recheck_stamps.clear()
                 self.reference_pair, self.held_peak = None, None
                 self.fault_needs_stationary = True
